@@ -32,6 +32,22 @@ export function findEntity(hass, platform, re) {
   return ids.find((id) => re.test(id) && (!hass.entities || !platform || platformOf(hass, id) === platform)) || null;
 }
 
+/**
+ * Entität über ihren festen Übersetzungsschlüssel finden (translation_key aus der Registry). Der hängt nicht von
+ * der Sprache ab; die Entitäts-ID dagegen schon (deutsche Installation: „…_cpu_auslastung“ statt „…_cpu_usage“).
+ * Ohne Registry, oder wenn nichts passt, nach dem Muster in der ID suchen.
+ */
+export function findSensor(hass, platform, keys, re, prefer) {
+  if (hass.entities) {
+    const hits = Object.entries(hass.entities)
+      .filter(([id, r]) => r.platform === platform && keys.includes(r.translation_key) && hass.states[id])
+      .map(([id]) => id);
+    if (prefer) hits.sort((a, b) => prefer.test(b) - prefer.test(a));
+    if (hits.length) return hits[0];
+  }
+  return re ? findEntity(hass, platform, re) : null;
+}
+
 /** Einfache Platzhalter * in Ausschlusslisten. */
 export function matcher(list) {
   const res = (list || []).map((p) => new RegExp(`^${String(p).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 'i'));
@@ -161,12 +177,21 @@ export function radios(hass) {
 export function addons(hass) {
   const list = new Map();
   for (const id of Object.keys(hass.states)) {
-    const m = /^sensor\.(.+)_(cpu|memory)_percent$/.exec(id);
-    if (!m || (hass.entities && platformOf(hass, id) !== 'hassio')) continue;
+    let kind = null;
+    const reg = hass.entities && hass.entities[id];
+    if (reg) {
+      if (reg.platform !== 'hassio') continue;
+      kind = reg.translation_key === 'cpu_percent' ? 'cpu' : reg.translation_key === 'memory_percent' ? 'memory' : null;
+    }
+    if (!kind) {
+      const m = /^sensor\..+_(cpu|memory)_percent$/.exec(id);
+      if (!m || (hass.entities && !reg)) continue;
+      kind = m[1];
+    }
     const name = deviceName(hass, id);
     if (/^(home assistant (core|supervisor|host|operating system)|supervisor)$/i.test(name)) continue;
     const e = list.get(name) || { name };
-    e[m[2]] = num(hass.states[id]);
+    e[kind] = num(hass.states[id]);
     list.set(name, e);
   }
   return [...list.values()].filter((a) => a.cpu !== null && a.cpu !== undefined).sort((a, b) => (b.cpu || 0) - (a.cpu || 0) || (b.memory || 0) - (a.memory || 0));

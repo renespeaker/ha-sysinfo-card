@@ -34,6 +34,22 @@ function findEntity(hass, platform, re) {
   return ids.find((id) => re.test(id) && (!hass.entities || !platform || platformOf(hass, id) === platform)) || null;
 }
 
+/**
+ * Entität über ihren festen Übersetzungsschlüssel finden (translation_key aus der Registry). Der hängt nicht von
+ * der Sprache ab; die Entitäts-ID dagegen schon (deutsche Installation: „…_cpu_auslastung“ statt „…_cpu_usage“).
+ * Ohne Registry, oder wenn nichts passt, nach dem Muster in der ID suchen.
+ */
+function findSensor(hass, platform, keys, re, prefer) {
+  if (hass.entities) {
+    const hits = Object.entries(hass.entities)
+      .filter(([id, r]) => r.platform === platform && keys.includes(r.translation_key) && hass.states[id])
+      .map(([id]) => id);
+    if (prefer) hits.sort((a, b) => prefer.test(b) - prefer.test(a));
+    if (hits.length) return hits[0];
+  }
+  return re ? findEntity(hass, platform, re) : null;
+}
+
 /** Einfache Platzhalter * in Ausschlusslisten. */
 function matcher(list) {
   const res = (list || []).map((p) => new RegExp(`^${String(p).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 'i'));
@@ -163,12 +179,21 @@ function radios(hass) {
 function addons(hass) {
   const list = new Map();
   for (const id of Object.keys(hass.states)) {
-    const m = /^sensor\.(.+)_(cpu|memory)_percent$/.exec(id);
-    if (!m || (hass.entities && platformOf(hass, id) !== 'hassio')) continue;
+    let kind = null;
+    const reg = hass.entities && hass.entities[id];
+    if (reg) {
+      if (reg.platform !== 'hassio') continue;
+      kind = reg.translation_key === 'cpu_percent' ? 'cpu' : reg.translation_key === 'memory_percent' ? 'memory' : null;
+    }
+    if (!kind) {
+      const m = /^sensor\..+_(cpu|memory)_percent$/.exec(id);
+      if (!m || (hass.entities && !reg)) continue;
+      kind = m[1];
+    }
     const name = deviceName(hass, id);
     if (/^(home assistant (core|supervisor|host|operating system)|supervisor)$/i.test(name)) continue;
     const e = list.get(name) || { name };
-    e[m[2]] = num(hass.states[id]);
+    e[kind] = num(hass.states[id]);
     list.set(name, e);
   }
   return [...list.values()].filter((a) => a.cpu !== null && a.cpu !== undefined).sort((a, b) => (b.cpu || 0) - (a.cpu || 0) || (b.memory || 0) - (a.memory || 0));
@@ -274,7 +299,7 @@ function dur(ms, dativ = true) {
 const pct = (v) => (v === null || v === undefined ? null : Math.max(0, Math.min(100, v)));
 
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const HOUR = 3600000;
@@ -455,25 +480,32 @@ class HaSysinfoCard extends HTMLElement {
     const b = c.backup || {};
     const n = c.internet || {};
     const p = c.panel === false ? null : c.panel || {};
-    const f = (v, plat, re) => (v === undefined ? findEntity(h, plat, re) : v || null);
+    // Erst über den Übersetzungsschlüssel (unabhängig von der Sprache), sonst über das Muster in der ID
+    const f = (v, plat, keys, re, prefer) => (v === undefined ? findSensor(h, plat, keys, re, prefer) : v || null);
+    const boot = () => {
+      if (s.last_boot !== undefined) return s.last_boot || null;
+      const byKey = findSensor(h, 'systemmonitor', ['last_boot'], /^sensor\..*(last_boot|letzter_systemstart)/);
+      if (byKey) return byKey;
+      return Object.keys(h.states).find((id) => id.startsWith('sensor.') && h.entities && h.entities[id] && h.entities[id].platform === 'systemmonitor' && (h.states[id].attributes || {}).device_class === 'timestamp') || null;
+    };
     return {
-      cpu: f(s.cpu, 'systemmonitor', /^sensor\..*processor_use/),
-      memory: f(s.memory, 'systemmonitor', /^sensor\..*memory_usage$/),
-      disk: f(s.disk, 'systemmonitor', /^sensor\..*disk_usage/),
-      temperature: f(s.temperature, 'systemmonitor', /^sensor\..*processor_temperature/),
-      last_boot: f(s.last_boot, 'systemmonitor', /^sensor\..*last_boot/),
+      cpu: f(s.cpu, 'systemmonitor', ['processor_use'], /^sensor\..*processor_use/),
+      memory: f(s.memory, 'systemmonitor', ['memory_use_percent'], /^sensor\..*memory_usage$/),
+      disk: f(s.disk, 'systemmonitor', ['disk_use_percent'], /^sensor\..*disk_usage/, /_$|disk_use_percent$|nutzung$/),
+      temperature: f(s.temperature, 'systemmonitor', ['processor_temperature'], /^sensor\..*processor_temperature/),
+      last_boot: boot(),
       database: s.database || null,
-      backup_last: f(b.last, 'backup', /^sensor\..*last_successful_automatic_backup/),
-      backup_attempt: f(b.last_attempted, 'backup', /^sensor\..*last_attempted_automatic_backup/),
-      backup_next: f(b.next, 'backup', /^sensor\..*next_scheduled_automatic_backup/),
-      backup_state: f(b.state, 'backup', /^sensor\..*backup_manager_state/),
-      ping: f(n.ping, 'ping', /^binary_sensor\./),
-      download: f(n.download, 'speedtestdotcom', /^sensor\..*download/),
-      upload: f(n.upload, 'speedtestdotcom', /^sensor\..*upload/),
-      latency: f(n.latency, 'speedtestdotcom', /^sensor\..*ping/),
-      p_cpu: p ? f(p.cpu, 'glances', /^sensor\..*cpu_(usage|used|load)/) : null,
-      p_memory: p ? f(p.memory, 'glances', /^sensor\..*memory_(usage|use)$/) : null,
-      p_temp: p ? f(p.temperature, 'glances', /^sensor\..*(thermal|temp).*temperature|^sensor\..*cpu.*temp/) : null,
+      backup_last: f(b.last, 'backup', ['last_successful_automatic_backup'], /^sensor\..*last_successful_automatic_backup$/),
+      backup_attempt: f(b.last_attempted, 'backup', ['last_attempted_automatic_backup'], /^sensor\..*last_attempted_automatic_backup$/),
+      backup_next: f(b.next, 'backup', ['next_scheduled_automatic_backup'], /^sensor\..*next_scheduled_automatic_backup$/),
+      backup_state: f(b.state, 'backup', ['backup_manager_state'], /^sensor\..*backup_manager_state$/),
+      ping: n.ping !== undefined ? n.ping || null : findEntity(h, 'ping', /^binary_sensor\./),
+      download: f(n.download, 'speedtestdotnet', ['download'], /^sensor\.speedtest.*download/),
+      upload: f(n.upload, 'speedtestdotnet', ['upload'], /^sensor\.speedtest.*upload/),
+      latency: f(n.latency, 'speedtestdotnet', ['ping'], /^sensor\.speedtest.*ping/),
+      p_cpu: p ? f(p.cpu, 'glances', ['cpu_usage'], /^sensor\..*cpu_(usage|auslastung)$/) : null,
+      p_memory: p ? f(p.memory, 'glances', ['memory_usage'], /^sensor\..*(memory_usage|arbeitsspeicherauslastung)$/) : null,
+      p_temp: p ? f(p.temperature, 'glances', ['temperature'], /^sensor\..*(cpu|thermal).*temp/, /cpu|thermal|core/) : null,
       p_screen: p ? p.screen || null : null,
     };
   }

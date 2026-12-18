@@ -3,6 +3,7 @@ import {
   ts,
   deviceName,
   findEntity,
+  findSensor,
   matcher,
   updates,
   repairs,
@@ -19,7 +20,7 @@ import {
   pct,
 } from './logic.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const HOUR = 3600000;
@@ -200,25 +201,32 @@ class HaSysinfoCard extends HTMLElement {
     const b = c.backup || {};
     const n = c.internet || {};
     const p = c.panel === false ? null : c.panel || {};
-    const f = (v, plat, re) => (v === undefined ? findEntity(h, plat, re) : v || null);
+    // Erst über den Übersetzungsschlüssel (unabhängig von der Sprache), sonst über das Muster in der ID
+    const f = (v, plat, keys, re, prefer) => (v === undefined ? findSensor(h, plat, keys, re, prefer) : v || null);
+    const boot = () => {
+      if (s.last_boot !== undefined) return s.last_boot || null;
+      const byKey = findSensor(h, 'systemmonitor', ['last_boot'], /^sensor\..*(last_boot|letzter_systemstart)/);
+      if (byKey) return byKey;
+      return Object.keys(h.states).find((id) => id.startsWith('sensor.') && h.entities && h.entities[id] && h.entities[id].platform === 'systemmonitor' && (h.states[id].attributes || {}).device_class === 'timestamp') || null;
+    };
     return {
-      cpu: f(s.cpu, 'systemmonitor', /^sensor\..*processor_use/),
-      memory: f(s.memory, 'systemmonitor', /^sensor\..*memory_usage$/),
-      disk: f(s.disk, 'systemmonitor', /^sensor\..*disk_usage/),
-      temperature: f(s.temperature, 'systemmonitor', /^sensor\..*processor_temperature/),
-      last_boot: f(s.last_boot, 'systemmonitor', /^sensor\..*last_boot/),
+      cpu: f(s.cpu, 'systemmonitor', ['processor_use'], /^sensor\..*processor_use/),
+      memory: f(s.memory, 'systemmonitor', ['memory_use_percent'], /^sensor\..*memory_usage$/),
+      disk: f(s.disk, 'systemmonitor', ['disk_use_percent'], /^sensor\..*disk_usage/, /_$|disk_use_percent$|nutzung$/),
+      temperature: f(s.temperature, 'systemmonitor', ['processor_temperature'], /^sensor\..*processor_temperature/),
+      last_boot: boot(),
       database: s.database || null,
-      backup_last: f(b.last, 'backup', /^sensor\..*last_successful_automatic_backup/),
-      backup_attempt: f(b.last_attempted, 'backup', /^sensor\..*last_attempted_automatic_backup/),
-      backup_next: f(b.next, 'backup', /^sensor\..*next_scheduled_automatic_backup/),
-      backup_state: f(b.state, 'backup', /^sensor\..*backup_manager_state/),
-      ping: f(n.ping, 'ping', /^binary_sensor\./),
-      download: f(n.download, 'speedtestdotcom', /^sensor\..*download/),
-      upload: f(n.upload, 'speedtestdotcom', /^sensor\..*upload/),
-      latency: f(n.latency, 'speedtestdotcom', /^sensor\..*ping/),
-      p_cpu: p ? f(p.cpu, 'glances', /^sensor\..*cpu_(usage|used|load)/) : null,
-      p_memory: p ? f(p.memory, 'glances', /^sensor\..*memory_(usage|use)$/) : null,
-      p_temp: p ? f(p.temperature, 'glances', /^sensor\..*(thermal|temp).*temperature|^sensor\..*cpu.*temp/) : null,
+      backup_last: f(b.last, 'backup', ['last_successful_automatic_backup'], /^sensor\..*last_successful_automatic_backup$/),
+      backup_attempt: f(b.last_attempted, 'backup', ['last_attempted_automatic_backup'], /^sensor\..*last_attempted_automatic_backup$/),
+      backup_next: f(b.next, 'backup', ['next_scheduled_automatic_backup'], /^sensor\..*next_scheduled_automatic_backup$/),
+      backup_state: f(b.state, 'backup', ['backup_manager_state'], /^sensor\..*backup_manager_state$/),
+      ping: n.ping !== undefined ? n.ping || null : findEntity(h, 'ping', /^binary_sensor\./),
+      download: f(n.download, 'speedtestdotnet', ['download'], /^sensor\.speedtest.*download/),
+      upload: f(n.upload, 'speedtestdotnet', ['upload'], /^sensor\.speedtest.*upload/),
+      latency: f(n.latency, 'speedtestdotnet', ['ping'], /^sensor\.speedtest.*ping/),
+      p_cpu: p ? f(p.cpu, 'glances', ['cpu_usage'], /^sensor\..*cpu_(usage|auslastung)$/) : null,
+      p_memory: p ? f(p.memory, 'glances', ['memory_usage'], /^sensor\..*(memory_usage|arbeitsspeicherauslastung)$/) : null,
+      p_temp: p ? f(p.temperature, 'glances', ['temperature'], /^sensor\..*(cpu|thermal).*temp/, /cpu|thermal|core/) : null,
       p_screen: p ? p.screen || null : null,
     };
   }

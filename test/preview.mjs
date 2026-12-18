@@ -35,11 +35,12 @@ up('ha_flights_card_update', 'ha-flights-card', '0.3.2', '0.3.3', true, 'hacs');
 for (let i = 0; i < 30; i++) up(`paket_${i}`, `Paket ${i}`, '1.0', '', false, i < 10 ? 'hassio' : 'hacs');
 
 // Server (System Monitor)
-const sm = (id, v, unit, extra = {}) => ent(`sensor.system_monitor_${id}`, v, { unit_of_measurement: unit, ...extra }, { platform: 'systemmonitor' });
-sm('processor_use', 9, '%');
-sm('memory_usage', 58, '%');
-sm('disk_usage', 16.2, '%');
-sm('processor_temperature', 47, '°C');
+// IDs wie in einer deutschen Installation; gefunden wird über den festen Übersetzungsschlüssel
+const sm = (id, tk, v, unit) => ent(`sensor.system_monitor_${id}`, v, { unit_of_measurement: unit }, { platform: 'systemmonitor', translation_key: tk });
+sm('prozessornutzung', 'processor_use', 9, '%');
+sm('arbeitsspeichernutzung', 'memory_use_percent', 58, '%');
+sm('datentragernutzung', 'disk_use_percent', 16.2, '%');
+sm('prozessortemperatur', 'processor_temperature', 47, '°C');
 ent('sensor.system_monitor_last_boot', iso(12 * 24 * H + 5 * H), { device_class: 'timestamp' }, { platform: 'systemmonitor' });
 ent('sensor.datenbank_groesse', 2.9, { unit_of_measurement: 'GB' }, { platform: 'sql' });
 
@@ -53,18 +54,18 @@ ent('sensor.backup_backup_manager_state', 'idle', {}, { platform: 'backup' });
 
 // Internet
 ent('binary_sensor.internet', 'on', { device_class: 'connectivity' }, { platform: 'ping' }, 9 * 24 * H);
-ent('sensor.speedtest_download', 284, { unit_of_measurement: 'Mbit/s' }, { platform: 'speedtestdotcom' });
-ent('sensor.speedtest_upload', 141, { unit_of_measurement: 'Mbit/s' }, { platform: 'speedtestdotcom' });
-ent('sensor.speedtest_ping', 14, { unit_of_measurement: 'ms' }, { platform: 'speedtestdotcom' });
+ent('sensor.speedtest_download', 284, { unit_of_measurement: 'Mbit/s' }, { platform: 'speedtestdotnet', translation_key: 'download' });
+ent('sensor.speedtest_upload', 141, { unit_of_measurement: 'Mbit/s' }, { platform: 'speedtestdotnet', translation_key: 'upload' });
+ent('sensor.speedtest_ping', 14, { unit_of_measurement: 'ms' }, { platform: 'speedtestdotnet', translation_key: 'ping' });
 
 // Add-ons (Supervisor)
 for (const [name, cpu, mem] of [['Frigate', 6.2, 7.4], ['Zigbee2MQTT', 1.1, 2.2], ['Mosquitto broker', 0.2, 0.3], ['File editor', 0, 0.4]]) {
   const slug = name.toLowerCase().replace(/\W+/g, '_');
-  dev(name, 'hassio', [[`sensor.${slug}_cpu_percent`, cpu, { unit_of_measurement: '%' }], [`sensor.${slug}_memory_percent`, mem, { unit_of_measurement: '%' }]], { entry_type: 'service' });
+  dev(name, 'hassio', [[`sensor.${slug}_cpu_prozent`, cpu, { unit_of_measurement: '%' }, { translation_key: 'cpu_percent' }], [`sensor.${slug}_arbeitsspeicher_prozent`, mem, { unit_of_measurement: '%' }, { translation_key: 'memory_percent' }]], { entry_type: 'service' });
 }
 
 // Wall Panel (Glances auf dem Raspberry Pi)
-dev('Wandpanel', 'glances', [['sensor.wandpanel_cpu_usage', 23, { unit_of_measurement: '%' }], ['sensor.wandpanel_memory_usage', 41, { unit_of_measurement: '%' }], ['sensor.wandpanel_cpu_thermal_0_temperature', 52, { unit_of_measurement: '°C' }]]);
+dev('Wandpanel', 'glances', [['sensor.wandpanel_cpu_auslastung', 23, { unit_of_measurement: '%' }, { translation_key: 'cpu_usage' }], ['sensor.wandpanel_arbeitsspeicherauslastung', 41, { unit_of_measurement: '%' }, { translation_key: 'memory_usage' }], ['sensor.wandpanel_rp1_adc_0_temperatur', 39, { unit_of_measurement: '°C' }, { translation_key: 'temperature' }], ['sensor.wandpanel_cpu_thermal_0_temperatur', 52, { unit_of_measurement: '°C' }, { translation_key: 'temperature' }]]);
 ent('binary_sensor.wandpanel_bildschirm', 'on', {}, { platform: 'mqtt' });
 
 // Zigbee über Zigbee2MQTT, Matter, Batterien, Ausfälle
@@ -89,9 +90,9 @@ const TR = { 'component.homeassistant.issues.deprecated_integration.title': 'Int
 // Verlauf: Kurven der letzten 24 Stunden und ein Internet-Abbruch am Sonntag
 const curve = (base, amp, spikes = {}) => Array.from({ length: 97 }, (_, i) => ({ s: String(Math.round((base + Math.sin(i / 6) * amp + (spikes[i] || 0)) * 10) / 10), lu: (NOW - 24 * H + i * 15 * 60000) / 1000 }));
 const HIST = {
-  'sensor.system_monitor_processor_use': curve(8, 2, { 30: 6, 60: 12, 61: 9 }),
-  'sensor.system_monitor_memory_usage': curve(56, 1.2),
-  'sensor.system_monitor_processor_temperature': curve(46, 2, { 60: 7 }),
+  'sensor.system_monitor_prozessornutzung': curve(8, 2, { 30: 6, 60: 12, 61: 9 }),
+  'sensor.system_monitor_arbeitsspeichernutzung': curve(56, 1.2),
+  'sensor.system_monitor_prozessortemperatur': curve(46, 2, { 60: 7 }),
   'binary_sensor.internet': [
     { s: 'on', lu: (NOW - 7 * 24 * H) / 1000 },
     { s: 'off', lu: new Date('2026-12-13T09:15:00+01:00').getTime() / 1000 },
