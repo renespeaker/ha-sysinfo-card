@@ -1,0 +1,97 @@
+# Systeminfo-Karte fürs Wall Panel
+
+Eine Seite für Home Assistant, die auf einen Blick zeigt, ob mit Home Assistant und den Geräten alles in Ordnung ist, gebaut für ein Wall Panel (1280 × 1024, quer). Eine einzige Karte füllt die ganze Ansicht.
+
+![Vorschau mit Beispieldaten, hell](docs/vorschau.png)
+
+![Vorschau mit Beispieldaten, dunkel](docs/vorschau-dunkel.png)
+
+*Vorschau mit ausgedachten Beispieldaten: alle Geräte, Namen und Werte sind erfunden.*
+
+Die Karte hat dasselbe Aussehen wie die anderen Wall-Panel-Karten (`ha-cam-card`, `ha-weather-card`, `ha-flights-card` …): gleiche Kopfzeile, Farben, Schrift und Kartenecken, hell und dunkel, siehe [docs/design-system.md](docs/design-system.md). Grün, Gelb und Rot stehen nur für gut, Warnung und Fehler; alles andere bleibt grau.
+
+## Was die Karte zeigt
+
+- **Kopfzeile als Ampel:** „Alles in Ordnung“ (grün) oder „3 Dinge brauchen dich“ mit den wichtigsten Punkten darunter. Rot bei leeren Batterien, Geräten, die sich nicht melden, fehlendem oder fehlgeschlagenem Backup, Internet-Ausfall; Gelb bei Updates, Reparaturen und schwachen Batterien. Rechts Updates, Reparaturen, letztes Backup, Anzahl Geräte und Laufzeit.
+- **Updates:** alle `update.*`-Elemente mit „ist → wird“-Version (Home Assistant, Betriebssystem, Add-ons, HACS, Geräte-Firmware). Antippen öffnet das Update.
+- **Reparaturen:** die Liste aus *Einstellungen → Reparaturen* (nur für Administratoren lesbar).
+- **Backup:** letztes erfolgreiches und nächstes geplantes automatisches Backup; rot, wenn es zu alt ist oder der letzte Versuch fehlschlug.
+- **Internet:** online/offline, seit wann, Abbrüche der letzten 24 Stunden, Download/Upload/Ping, auf Wunsch im Vergleich zum gebuchten Tarif.
+- **Funknetze:** Anzahl der Zigbee- (ZHA oder Zigbee2MQTT), Matter- und Z-Wave-Geräte und wie viele davon offline sind.
+- **Server:** Prozessor, Arbeitsspeicher und Temperatur mit 24-Stunden-Verlauf, Festplatte, Datenbank, die Add-ons mit der meisten Last und wie lange der Server schon läuft.
+- **Wall Panel:** Temperatur, CPU und RAM des Rechners hinter dem Panel (z. B. Raspberry Pi über Glances), optional ob der Bildschirm an ist.
+- **Batterien:** die leersten zuerst, gelb unter 20 %, rot unter 10 %.
+- **Nicht erreichbar:** Geräte, deren Entitäten alle „nicht verfügbar“ sind, mit Funkart und seit wann.
+- **Zuletzt passiert:** Backups, Neustarts, Internet-Abbrüche und Ausfälle der letzten 7 Tage.
+
+Was fehlt, blendet die Karte aus oder sagt, welche Integration dafür nötig ist.
+
+## Was in Home Assistant eingerichtet sein sollte
+
+Die Karte sucht die Entitäten selbst. Dafür braucht es diese Integrationen (*Einstellungen → Geräte & Dienste → Integration hinzufügen*):
+
+| Bereich | Integration | Hinweis |
+|---|---|---|
+| Server | **System Monitor** | Entitäten *Prozessorauslastung*, *Arbeitsspeicher belegt %*, *Festplatte belegt %*, *Prozessortemperatur* und *Letzter Systemstart* aktivieren (sind anfangs aus). |
+| Backup | **Backup** (eingebaut) | Automatische Backups unter *Einstellungen → System → Backups* einrichten. |
+| Internet | **Ping (ICMP)** | Mit einer öffentlichen Adresse, z. B. `1.1.1.1`: erkennt Abbrüche. |
+| Internet | **Speedtest.net** | Download, Upload, Ping. |
+| Add-ons | **Home Assistant Supervisor** | Bei den Add-ons *CPU %* und *Arbeitsspeicher %* aktivieren (sind anfangs aus). |
+| Wall Panel | **Glances** | Auf dem Rechner des Panels `glances -w` laufen lassen und die Integration mit dessen Adresse hinzufügen. |
+
+Batterien, Updates, Reparaturen und Geräte, die sich nicht melden, kommen ohne weitere Einrichtung.
+
+## Einbau über HACS
+
+1. HACS → Menü oben rechts → **Benutzerdefinierte Repositories**.
+2. `https://github.com/renespeaker/ha-sysinfo-card` eintragen, Typ **Dashboard**.
+3. „ha-sysinfo-card“ herunterladen und den Browser neu laden.
+
+Ohne HACS: `dist/ha-sysinfo-card.js` nach `/config/www/` kopieren und unter Einstellungen → Dashboards → Ressourcen als `/local/ha-sysinfo-card.js` (JavaScript-Modul) eintragen.
+
+## Ansicht anlegen
+
+Die Karte braucht eine Ansicht vom Typ **Panel (eine Karte)**. Im einfachsten Fall reicht:
+
+```yaml
+type: panel
+title: System
+path: system
+icon: mdi:server
+cards:
+  - type: custom:ha-sysinfo-card
+    theme: auto
+```
+
+Alle Optionen stehen in [examples/wandpanel.yaml](examples/wandpanel.yaml):
+
+| Option | Standard | Bedeutung |
+|---|---|---|
+| `theme` | `light` | `light`, `dark` oder `auto` (folgt Home Assistant) |
+| `server_name` | `Home Assistant` | Name im Server-Block |
+| `battery_low` / `battery_critical` | `20` / `10` | Grenzen in % für Gelb und Rot |
+| `backup_max_age_hours` | `50` | Ab diesem Alter ist das Backup rot |
+| `internet` | – | `name`, `plan_down`, `plan_up`; Entitäten `ping`, `download`, `upload`, `latency` nur, wenn sie nicht gefunden werden |
+| `system` | – | `database` (eigener Sensor für die Datenbankgröße); `cpu`, `memory`, `disk`, `temperature`, `last_boot` nur bei Bedarf |
+| `backup` | – | `last`, `last_attempted`, `next`, `state` nur bei Bedarf |
+| `panel` | automatisch | `name`, `host`, `screen` (Entität an/aus), `cpu`, `memory`, `temperature`; `panel: false` blendet den Block aus |
+| `exclude` | – | Liste von Entitäts-IDs oder Gerätenamen, `*` als Platzhalter |
+| `height` | ganze Ansicht | Höhe der Karte |
+
+### Datenbankgröße (optional)
+
+Mit der Integration **SQL** und dieser Abfrage für die Standard-Datenbank (SQLite):
+
+```sql
+SELECT ROUND(page_count * page_size / 1024.0 / 1024.0, 1) AS size FROM pragma_page_count(), pragma_page_size();
+```
+
+Spalte `size`, Einheit `MB`; den Sensor dann unter `system: database:` eintragen.
+
+## Entwickeln
+
+```bash
+npm test               # Rechenlogik
+npm run build          # dist/ha-sysinfo-card.js aus src/ erzeugen
+node test/preview.mjs  # docs/vorschau*.png mit ausgedachten Daten (Playwright)
+```

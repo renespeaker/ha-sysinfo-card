@@ -1,0 +1,567 @@
+import {
+  num,
+  ts,
+  deviceName,
+  findEntity,
+  matcher,
+  updates,
+  repairs,
+  batteries,
+  offline,
+  radios,
+  addons,
+  outages,
+  series,
+  summary,
+  fmtNum,
+  when,
+  dur,
+  pct,
+} from './logic.js';
+
+const VERSION = '0.1.0';
+const DESIGN_W = 1280;
+const DESIGN_H = 1024;
+const HOUR = 3600000;
+
+// ---------- Symbole (Material Design Icons, Pfade) ----------
+
+const svg = (d, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+const I = {
+  ok: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 15-5-5 1.4-1.4 3.6 3.6 7.6-7.6L19 8z',
+  warn: 'M1 21h22L12 2zm12-3h-2v-2h2zm0-4h-2v-4h2z',
+  up: 'M12 3 5 10h4v6h6v-6h4zM5 18h14v3H5z',
+  wrench: 'M22.7 19 13.6 9.9c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z',
+  save: 'M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7zm-5 16a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm3-10H5V5h10z',
+  globe: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.9 6h-3a15 15 0 0 0-1.3-3.9A8 8 0 0 1 18.9 8zM12 4c.8 1.2 1.5 2.5 1.9 4h-3.8c.4-1.5 1.1-2.8 1.9-4zM4.3 14a8 8 0 0 1 0-4h3.4a16 16 0 0 0 0 4zm.8 2h3a15 15 0 0 0 1.3 3.9A8 8 0 0 1 5.1 16zm3-8h-3a8 8 0 0 1 4.3-3.9C8.8 5.3 8.4 6.6 8.1 8zM12 20c-.8-1.2-1.5-2.5-1.9-4h3.8c-.4 1.5-1.1 2.8-1.9 4zm2.3-6H9.7a14 14 0 0 1 0-4h4.6a14 14 0 0 1 0 4zm.3 5.9c.6-1.2 1-2.5 1.3-3.9h3a8 8 0 0 1-4.3 3.9zM16.3 14a16 16 0 0 0 0-4h3.4a8 8 0 0 1 0 4z',
+  off: 'M2 5.3 3.3 4 20 20.7 18.7 22l-3-3H4V8h2.3zM20 8v10.2L9.8 8z',
+  chk: 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z',
+};
+
+const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ---------- Aussehen: dieselben Farben, Schrift und Abstände wie die anderen Wall-Panel-Karten ----------
+
+const STYLE = `
+:host{display:block;position:relative;overflow:hidden;box-sizing:border-box;font-family:Inter,Roboto,system-ui,sans-serif;background:var(--bg);
+  --bg:#F2F4F6;--card:#FFFFFF;--inner:#EEF1F4;--line:#D9DFE5;--text:#16202A;--muted:#55626E;--border:#B5C0CA;
+  --accent:#F2B544;--acc-t:#8A5A00;--good:#1E9E7A;--warn:#C98A00;--bad:#D64545}
+:host([data-theme="dark"]){--bg:#0F1418;--card:#182028;--inner:#1F2933;--line:#26313B;--text:#E8EEF2;--muted:#9AA8B4;--border:#33414D;
+  --acc-t:#F2B544;--good:#5FD4B1;--warn:#F2B544;--bad:#FF6B6B}
+*{box-sizing:border-box}
+.stage{position:absolute;left:0;top:0;width:${DESIGN_W}px;height:${DESIGN_H}px;transform-origin:0 0;padding:16px;display:grid;gap:12px;
+  grid-template-columns:400px 400px 432px;grid-template-rows:112px 600px minmax(0,1fr);
+  background:var(--bg);color:var(--text);font-size:13px;line-height:1.3}
+.card{background:var(--card);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;overflow:hidden;position:relative}
+h2{margin:0;font-size:11.5px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hd{display:flex;align-items:center;gap:10px;min-height:22px}
+.hd.sp{margin-top:6px}
+.hd .r{margin-left:auto;white-space:nowrap;font-size:12.5px;color:var(--muted)}
+.hd .r b{color:var(--text)}
+.ic{width:20px;height:20px;fill:currentColor;flex:none}
+.num{font-variant-numeric:tabular-nums}
+.mu{color:var(--muted)}
+.g{color:var(--good)}.w{color:var(--warn)}.b{color:var(--bad)}
+.pill{font-size:12px;font-weight:600;padding:3px 9px;border-radius:20px;background:var(--inner);color:var(--muted);display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.pill.good{background:color-mix(in srgb,var(--good) 16%,transparent);color:var(--good)}
+.pill.warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+.pill.bad{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
+button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;background:none;border:0;padding:0;text-align:left}
+
+/* Kopf */
+.head{grid-column:1 / -1;flex-direction:row;align-items:center;gap:22px;padding:18px 14px 18px 24px}
+.head[data-level="warn"]{box-shadow:inset 0 0 0 3px color-mix(in srgb,var(--warn) 70%,transparent)}
+.head[data-level="bad"]{box-shadow:inset 0 0 0 3px var(--bad)}
+.badge{width:64px;height:64px;border-radius:16px;display:grid;place-items:center;flex:none;background:color-mix(in srgb,var(--good) 16%,transparent);color:var(--good)}
+.badge .ic{width:38px;height:38px}
+.head[data-level="warn"] .badge{background:color-mix(in srgb,var(--warn) 20%,transparent);color:var(--warn)}
+.head[data-level="bad"] .badge{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
+.ttl{font-size:30px;font-weight:800;letter-spacing:-.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{font-size:14px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.htxt{min-width:0;flex:1}
+.today{width:500px;flex:none;background:var(--inner);border-radius:10px;padding:8px 14px}
+.today h2{font-size:11px}
+.stats{display:grid;grid-template-columns:.7fr .85fr 1.5fr 1.05fr .8fr;gap:10px;margin-top:6px}
+.stats div{display:flex;flex-direction:column;min-width:0}
+.stats b{font-size:20px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stats small{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Zeilen */
+.row{display:flex;align-items:center;gap:10px;min-height:44px;border-top:1px solid var(--line);width:100%}
+.row:first-child{border-top:0}
+.row.sm{min-height:36px}
+.ico{width:32px;height:32px;border-radius:8px;background:var(--inner);display:grid;place-items:center;color:var(--muted);flex:none}
+.ico .ic{width:18px;height:18px}
+.ico.w{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+.ico.b{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
+.ico.g{background:color-mix(in srgb,var(--good) 16%,transparent);color:var(--good)}
+.n{flex:1;min-width:0}
+.n b{font-size:14px;font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.n b.l{font-weight:500}
+.n small{font-size:12px;color:var(--muted);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.v{font-size:13px;font-weight:600;white-space:nowrap}
+.ver{font-size:12.5px;color:var(--muted);white-space:nowrap}
+.ver b{color:var(--text)}
+.btn{font-size:12.5px;font-weight:600;padding:6px 12px;border-radius:8px;border:1.5px solid var(--border);white-space:nowrap}
+.box{background:var(--inner);border-radius:10px;padding:10px 12px}
+.foot{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);margin-top:auto;padding-top:8px;border-top:1px solid var(--line)}
+.foot .ic{width:16px;height:16px;fill:var(--good)}
+.empty{font-size:13px;color:var(--muted);padding:6px 0}
+.kv{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.kv>div{background:var(--inner);border-radius:10px;padding:8px 10px;min-width:0}
+.kv small{display:block;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kv b{font-size:15px;font-weight:700;white-space:nowrap}
+.kv b em{font-style:normal;font-size:12px;font-weight:500;color:var(--muted);margin-left:2px}
+
+/* Server */
+.met{display:grid;grid-template-columns:104px 1fr 66px;align-items:center;gap:10px;height:46px;border-top:1px solid var(--line)}
+.met:first-child{border-top:0}
+.met small{display:block;font-size:11.5px;color:var(--muted)}
+.met b{font-size:14px;font-weight:600;white-space:nowrap}
+.met .val{text-align:right;font-size:18px;font-weight:800;white-space:nowrap}
+.met .val em{font-style:normal;font-size:12px;font-weight:600;color:var(--muted)}
+.spark{height:30px;width:100%;display:block}
+.spark path{fill:none;stroke:var(--muted);stroke-width:1.6;vector-effect:non-scaling-stroke}
+.spark path.f{fill:color-mix(in srgb,var(--muted) 12%,transparent);stroke:none}
+.spark.w path{stroke:var(--warn)}.spark.w path.f{fill:color-mix(in srgb,var(--warn) 15%,transparent)}
+.spark.b path{stroke:var(--bad)}.spark.b path.f{fill:color-mix(in srgb,var(--bad) 14%,transparent)}
+.bar{height:8px;border-radius:4px;background:var(--line);position:relative;overflow:hidden}
+.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--muted)}
+.bar i.w{background:var(--warn)}.bar i.b{background:var(--bad)}
+.bl{display:flex;justify-content:space-between;margin-bottom:6px;gap:8px;white-space:nowrap}
+.bl+.bar+.bl{margin-top:12px}
+
+/* Batterien */
+.bat{display:grid;grid-template-columns:1fr 90px 46px;align-items:center;gap:10px;height:42px;border-top:1px solid var(--line);width:100%}
+.bat:first-child{border-top:0}
+.bat .p{text-align:right;font-weight:800;font-size:14px}
+.ev .t{width:92px;flex:none;color:var(--muted);white-space:nowrap}
+`;
+
+/** Kleine Verlaufskurve, Werte 0..max. */
+function spark(vals, max, cls = '') {
+  if (!vals || vals.length < 2) return `<svg class="spark" viewBox="0 0 200 30"></svg>`;
+  // Bereich der Daten mit etwas Luft, damit auch kleine Schwankungen sichtbar sind
+  let lo = Math.min(...vals);
+  let hi = Math.max(...vals);
+  const span = Math.max(hi - lo, (max || 100) * 0.1);
+  lo = Math.max(0, lo - span * 0.25);
+  hi = lo + span * 1.5;
+  const pts = vals.map((v, i) => `${((i / (vals.length - 1)) * 200).toFixed(1)} ${(28 - ((v - lo) / (hi - lo)) * 26).toFixed(1)}`);
+  const d = `M${pts.join(' L')}`;
+  return `<svg class="spark ${cls}" viewBox="0 0 200 30" preserveAspectRatio="none"><path class="f" d="${d} V30 H0Z"/><path d="${d}"/></svg>`;
+}
+
+const lvl = (v, warn, bad) => (v === null ? '' : v >= bad ? 'b' : v >= warn ? 'w' : '');
+
+class HaSysinfoCard extends HTMLElement {
+  setConfig(config) {
+    if (!config) throw new Error('ha-sysinfo-card: Konfiguration fehlt');
+    for (const k of ['system', 'backup', 'internet']) {
+      if (config[k] !== undefined && (typeof config[k] !== 'object' || Array.isArray(config[k]))) throw new Error(`ha-sysinfo-card: "${k}" muss eine Zuordnung sein`);
+    }
+    if (config.panel !== undefined && config.panel !== false && typeof config.panel !== 'object') throw new Error('ha-sysinfo-card: "panel" muss eine Zuordnung oder false sein');
+    if (config.exclude !== undefined && !Array.isArray(config.exclude)) throw new Error('ha-sysinfo-card: "exclude" muss eine Liste sein');
+    this._config = { theme: 'light', battery_low: 20, battery_critical: 10, backup_max_age_hours: 50, ...config };
+    this._exclude = matcher(this._config.exclude);
+    this._teardown();
+    this._started = false;
+    this._ids = null;
+    if (this._hass && this.isConnected) this._start();
+  }
+
+  set hass(hass) {
+    const old = this._hass;
+    this._hass = hass;
+    if (!this._config) return;
+    if (this.isConnected && !this._started) this._start();
+    // Viele Entitäten fließen ein; neu zeichnen höchstens alle paar Sekunden reicht.
+    if (!old || old.states !== hass.states) this._queue();
+  }
+
+  getCardSize() {
+    return 12;
+  }
+
+  connectedCallback() {
+    if (this._hass && this._config && !this._started) this._start();
+  }
+
+  disconnectedCallback() {
+    this._teardown();
+    this._started = false;
+  }
+
+  /** Entitäten aus der Konfiguration, sonst automatisch gefunden. */
+  _resolve() {
+    const h = this._hass;
+    const c = this._config;
+    const s = c.system || {};
+    const b = c.backup || {};
+    const n = c.internet || {};
+    const p = c.panel === false ? null : c.panel || {};
+    const f = (v, plat, re) => (v === undefined ? findEntity(h, plat, re) : v || null);
+    return {
+      cpu: f(s.cpu, 'systemmonitor', /^sensor\..*processor_use/),
+      memory: f(s.memory, 'systemmonitor', /^sensor\..*memory_usage$/),
+      disk: f(s.disk, 'systemmonitor', /^sensor\..*disk_usage/),
+      temperature: f(s.temperature, 'systemmonitor', /^sensor\..*processor_temperature/),
+      last_boot: f(s.last_boot, 'systemmonitor', /^sensor\..*last_boot/),
+      database: s.database || null,
+      backup_last: f(b.last, 'backup', /^sensor\..*last_successful_automatic_backup/),
+      backup_attempt: f(b.last_attempted, 'backup', /^sensor\..*last_attempted_automatic_backup/),
+      backup_next: f(b.next, 'backup', /^sensor\..*next_scheduled_automatic_backup/),
+      backup_state: f(b.state, 'backup', /^sensor\..*backup_manager_state/),
+      ping: f(n.ping, 'ping', /^binary_sensor\./),
+      download: f(n.download, 'speedtestdotcom', /^sensor\..*download/),
+      upload: f(n.upload, 'speedtestdotcom', /^sensor\..*upload/),
+      latency: f(n.latency, 'speedtestdotcom', /^sensor\..*ping/),
+      p_cpu: p ? f(p.cpu, 'glances', /^sensor\..*cpu_(usage|used|load)/) : null,
+      p_memory: p ? f(p.memory, 'glances', /^sensor\..*memory_(usage|use)$/) : null,
+      p_temp: p ? f(p.temperature, 'glances', /^sensor\..*(thermal|temp).*temperature|^sensor\..*cpu.*temp/) : null,
+      p_screen: p ? p.screen || null : null,
+    };
+  }
+
+  _start() {
+    this._started = true;
+    const c = this._config;
+    if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
+    this.style.height = String(c.height || 'calc(100vh - var(--header-height, 56px))');
+    this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="stage">
+      <div class="card head" id="head"><div class="badge" id="badge"></div><div class="htxt"><div class="ttl" id="ttl"></div><div class="sub" id="sub"></div></div>
+        <div class="today"><h2>System auf einen Blick</h2><div class="stats num" id="stats"></div></div></div>
+      <div class="card" id="c1"></div>
+      <div class="card" id="c2"></div>
+      <div class="card" id="c3"></div>
+      <div class="card" id="c4"></div>
+      <div class="card" id="c5"></div>
+      <div class="card" id="c6"></div>
+    </div>`;
+    const root = this.shadowRoot;
+    const $ = (id) => root.getElementById(id);
+    this._el = { stage: root.querySelector('.stage'), head: $('head'), badge: $('badge'), ttl: $('ttl'), sub: $('sub'), stats: $('stats'), c: [1, 2, 3, 4, 5, 6].map((i) => $(`c${i}`)) };
+    root.addEventListener('click', (ev) => this._onClick(ev));
+    this._hist = {};
+    this._issues = null;
+    this._timers = [setInterval(() => this._queue(), 30000), setInterval(() => this._fetch(), 10 * 60000), setInterval(() => this._fetchRepairs(), 5 * 60000)];
+    if (typeof ResizeObserver !== 'undefined') {
+      this._ro = new ResizeObserver(() => this._fit());
+      this._ro.observe(this);
+    }
+    this._fit();
+    this._queue();
+    this._fetch();
+    this._fetchRepairs();
+  }
+
+  /** Die Entwurfsfläche 1280 × 1024 als Ganzes auf die verfügbare Größe skalieren und mittig setzen. */
+  _fit() {
+    const stage = this._el && this._el.stage;
+    if (!stage) return;
+    const w = this.clientWidth;
+    const h = this.clientHeight;
+    if (!w || !h) return;
+    const k = Math.min(w / DESIGN_W, h / DESIGN_H);
+    stage.style.transform = `translate(${Math.max(0, (w - DESIGN_W * k) / 2)}px, ${Math.max(0, (h - DESIGN_H * k) / 2)}px) scale(${k})`;
+  }
+
+  _teardown() {
+    (this._timers || []).forEach((t) => clearInterval(t));
+    this._timers = [];
+    if (this._ro) this._ro.disconnect();
+    this._ro = null;
+    if (this._raf) clearTimeout(this._raf);
+    this._raf = null;
+  }
+
+  _queue() {
+    if (this._raf || !this._el) return;
+    const wait = Math.max(0, (this._last || 0) + 2000 - Date.now());
+    this._raf = setTimeout(() => {
+      this._raf = null;
+      this._last = Date.now();
+      try {
+        this._render();
+      } catch (e) {
+        console.error('ha-sysinfo-card:', e);
+      }
+    }, wait);
+  }
+
+  /** Verlauf: 24 Stunden für die Kurven, 7 Tage für Internet-Abbrüche. */
+  async _fetch() {
+    const h = this._hass;
+    if (!h || !h.callWS) return;
+    const ids = this._resolve();
+    const now = Date.now();
+    const get = async (list, hours) => {
+      const entity_ids = list.filter(Boolean);
+      if (!entity_ids.length) return {};
+      try {
+        return await h.callWS({ type: 'history/history_during_period', start_time: new Date(now - hours * HOUR).toISOString(), end_time: new Date(now).toISOString(), entity_ids, minimal_response: true, no_attributes: true, significant_changes_only: false });
+      } catch (e) {
+        console.warn('ha-sysinfo-card: Verlauf nicht lesbar', e);
+        return {};
+      }
+    };
+    const [day, week] = await Promise.all([get([ids.cpu, ids.memory, ids.temperature], 24), get([ids.ping], 24 * 7)]);
+    this._hist = { ...day, ...week, _at: now };
+    this._queue();
+  }
+
+  async _fetchRepairs() {
+    const h = this._hass;
+    if (!h || !h.callWS) return;
+    try {
+      const r = await h.callWS({ type: 'repairs/list_issues' });
+      const issues = (r && r.issues) || [];
+      if (h.loadBackendTranslation) {
+        for (const d of new Set(issues.map((i) => i.domain))) {
+          try {
+            await h.loadBackendTranslation('issues', d);
+          } catch (e) {
+            /* ohne Übersetzung bleibt der Kurzname */
+          }
+        }
+      }
+      this._issues = issues;
+    } catch (e) {
+      this._issues = null; // nur Administratoren dürfen Reparaturen lesen
+    }
+    this._queue();
+  }
+
+  _onClick(ev) {
+    const t = ev.target.closest('[data-more],[data-nav]');
+    if (!t) return;
+    if (t.dataset.more) {
+      this.dispatchEvent(new CustomEvent('hass-more-info', { detail: { entityId: t.dataset.more }, bubbles: true, composed: true }));
+    } else if (t.dataset.nav) {
+      history.pushState(null, '', t.dataset.nav);
+      window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false } }));
+    }
+  }
+
+  _render() {
+    const h = this._hass;
+    const c = this._config;
+    const e = this._el;
+    if (!h || !e) return;
+    const now = Date.now();
+    const dark = c.theme === 'dark' || (c.theme === 'auto' && h.themes && h.themes.darkMode);
+    this.setAttribute('data-theme', dark ? 'dark' : 'light');
+    const ids = this._resolve();
+    const st = (id) => (id ? h.states[id] : null);
+    const val = (id) => num(st(id));
+
+    // Daten sammeln
+    const upd = updates(h, this._exclude);
+    const rep = this._issues ? repairs(this._issues, h.localize) : [];
+    const bats = batteries(h, this._exclude);
+    const off = offline(h, this._exclude);
+    const rad = radios(h);
+    const ads = addons(h).slice(0, 3);
+    const boot = ts(st(ids.last_boot) && st(ids.last_boot).state);
+
+    const bLast = ts(st(ids.backup_last) && st(ids.backup_last).state);
+    const bTry = ts(st(ids.backup_attempt) && st(ids.backup_attempt).state);
+    const bNext = ts(st(ids.backup_next) && st(ids.backup_next).state);
+    const hasBackup = !!(ids.backup_last || ids.backup_next);
+    const backup = hasBackup
+      ? { last: bLast, next: bNext, failed: !!(bTry && (!bLast || bTry > bLast + 60000)), stale: !bLast || now - bLast > c.backup_max_age_hours * HOUR, state: st(ids.backup_state) && st(ids.backup_state).state }
+      : null;
+
+    const pingSt = st(ids.ping);
+    const drops = ids.ping ? outages(this._hist[ids.ping], 'on', now).filter((o) => o.ms >= 60000) : [];
+    const internet = ids.ping || ids.download ? { online: pingSt ? pingSt.state === 'on' : null, since: pingSt ? ts(pingSt.last_changed) : null, down: val(ids.download), up: val(ids.upload), ping: val(ids.latency), drops24: drops.filter((o) => now - o.from < 24 * HOUR).length } : null;
+
+    const pc = c.panel === false ? null : c.panel || {};
+    const panelIds = [ids.p_cpu, ids.p_memory, ids.p_temp].filter(Boolean);
+    const panel = pc && panelIds.length ? { name: pc.name || 'Wall Panel', host: pc.host || 'Raspberry Pi', online: panelIds.some((id) => st(id) && st(id).state !== 'unavailable'), cpu: val(ids.p_cpu), memory: val(ids.p_memory), temp: val(ids.p_temp), screen: st(ids.p_screen) } : null;
+
+    const warnings = [];
+    const disk = val(ids.disk);
+    if (disk !== null && disk >= 85) warnings.push(`Festplatte ${fmtNum(disk)} % voll`);
+    const temp = val(ids.temperature);
+    if (temp !== null && temp >= 80) warnings.push(`Server ${fmtNum(temp)} °C heiß`);
+
+    const sum = summary({ updates: upd.pending, repairs: rep, batteries: bats, batteryLow: c.battery_low, batteryCritical: c.battery_critical, backup, offline: off.devices, internet, panel, warnings });
+
+    // Kopf
+    e.head.dataset.level = sum.level;
+    e.badge.innerHTML = svg(sum.level === 'good' ? I.ok : I.warn);
+    e.ttl.textContent = sum.title;
+    e.sub.textContent = sum.items.length ? sum.items.slice(0, 4).join(' · ') : `${off.total} Geräte melden sich · ${upd.total} Pakete aktuell${bLast ? ` · Backup ${when(bLast, now)}` : ''}`;
+    const nU = upd.pending.length;
+    e.stats.innerHTML = [
+      `<div><b class="${nU ? 'w' : 'g'}">${nU}</b><small>Updates</small></div>`,
+      `<div><b class="${rep.length ? 'w' : ''}">${this._issues ? rep.length : '–'}</b><small>Reparaturen</small></div>`,
+      `<div><b class="${!backup ? '' : backup.stale || backup.failed ? 'b' : 'g'}">${backup ? esc(when(bLast, now)) : '–'}</b><small>letztes Backup</small></div>`,
+      `<div><b>${off.total}</b><small>Geräte${off.devices.length ? ` · ${off.devices.length} offline` : ''}</small></div>`,
+      `<div><b>${boot ? esc(this._uptime(now - boot)) : '–'}</b><small>Laufzeit</small></div>`,
+    ].join('');
+
+    e.c[0].innerHTML = this._cardUpdates(upd, rep);
+    e.c[1].innerHTML = this._cardBackupNet(backup, internet, rad, off, ids, now);
+    e.c[2].innerHTML = this._cardServer(ids, ads, panel, now, val);
+    e.c[3].innerHTML = this._cardBatteries(bats);
+    e.c[4].innerHTML = this._cardOffline(off, now);
+    e.c[5].innerHTML = this._cardEvents({ bLast, bTry, backup, boot, drops, off, now });
+  }
+
+  _uptime(ms) {
+    const d = Math.floor(ms / (24 * HOUR));
+    return d >= 1 ? `${d} T` : `${Math.floor(ms / HOUR)} Std.`;
+  }
+
+  _cardUpdates(upd, rep) {
+    const n = upd.pending.length;
+    const max = rep.length ? 4 : 7;
+    const rows = upd.pending
+      .slice(0, max)
+      .map((u) => `<button class="row" data-more="${esc(u.id)}"><div class="ico w">${svg(I.up)}</div><div class="n"><b>${esc(u.title)}</b><small>${esc(u.inProgress ? 'wird installiert …' : u.skipped ? `${u.src} · übersprungen` : u.src)}</small></div><div class="ver num">${esc(u.from)} → <b>${esc(u.to)}</b></div></button>`)
+      .join('');
+    const more = n > max ? `${n - max} weitere · ` : '';
+    let html = `<div class="hd"><h2>Updates</h2><span class="r">${n ? `<span class="pill warn num">${n} bereit</span>` : '<span class="pill good">aktuell</span>'}</span></div>
+      <div>${rows || '<div class="empty">Alles ist auf dem neuesten Stand.</div>'}</div>
+      <div class="box" style="display:flex;align-items:center;gap:10px"><span class="mu num" style="flex:1">${more}${upd.current} ${upd.current === 1 ? 'Paket ist' : 'Pakete sind'} aktuell</span><button class="btn" data-nav="/config/updates">Alle anzeigen</button></div>`;
+    if (this._issues) {
+      html += `<div class="hd sp"><h2>Reparaturen</h2><span class="r">${rep.length ? `<span class="pill warn">${rep.length} offen</span>` : '<span class="pill good">keine</span>'}</span></div>`;
+      html += rep.length
+        ? `<div>${rep
+            .slice(0, 3)
+            .map((r) => `<button class="row" data-nav="/config/repairs"><div class="ico ${r.severity === 'error' || r.severity === 'critical' ? 'b' : 'w'}">${svg(I.wrench)}</div><div class="n"><b>${esc(r.title)}</b><small>${esc(r.sub)}</small></div></button>`)
+            .join('')}</div>`
+        : '<div class="empty">Home Assistant meldet keine Probleme.</div>';
+    }
+    return html;
+  }
+
+  _cardBackupNet(backup, net, rad, off, ids, now) {
+    let html = '';
+    if (backup) {
+      const ok = !backup.stale && !backup.failed;
+      const running = backup.state && !/idle/.test(backup.state);
+      html += `<div class="hd"><h2>Backup</h2><span class="r"><span class="pill ${ok ? 'good' : 'bad'}">${running ? 'läuft gerade' : ok ? 'in Ordnung' : backup.failed ? 'fehlgeschlagen' : 'zu alt'}</span></span></div>
+        <button class="row" style="border-top:0" data-nav="/config/backup"><div class="ico ${ok ? 'g' : 'b'}">${svg(I.save)}</div><div class="n"><b>${backup.last ? `Letztes Backup ${esc(when(backup.last, now))}` : 'Noch kein automatisches Backup'}</b><small>${backup.last ? `vor ${esc(dur(now - backup.last, true))}` : 'unter Einstellungen → System → Backups einrichten'}</small></div></button>
+        <div class="kv num"><div><small>Nächstes</small><b>${esc(backup.next ? when(backup.next, now) : '–')}</b></div><div><small>Alter</small><b class="${backup.stale ? 'b' : ''}">${backup.last ? esc(dur(now - backup.last, false)) : '–'}</b></div><div><small>Letzter Versuch</small><b class="${backup.failed ? 'b' : 'g'}">${backup.failed ? 'Fehler' : 'ok'}</b></div></div>`;
+    } else {
+      html += `<div class="hd"><h2>Backup</h2></div><div class="empty">Keine Backup-Sensoren gefunden. Automatische Backups einrichten oder <code>backup:</code> in der Karte eintragen.</div>`;
+    }
+    const c = this._config.internet || {};
+    if (net) {
+      const ok = net.online !== false;
+      const planD = Number(c.plan_down) || null;
+      const planU = Number(c.plan_up) || null;
+      const slow = planD && net.down !== null && net.down < planD * 0.5;
+      html += `<div class="hd sp"><h2>Internet</h2><span class="r">${net.online === null ? '' : `<span class="pill ${ok ? 'good' : 'bad'}">${ok ? 'online' : 'offline'}</span>`}</span></div>
+        <button class="row" style="border-top:0" ${ids.ping ? `data-more="${esc(ids.ping)}"` : ''}><div class="ico ${ok ? 'g' : 'b'}">${svg(I.globe)}</div><div class="n"><b>${net.since ? `${ok ? 'Verbunden' : 'Weg'} seit ${esc(dur(now - net.since, true))}` : 'Internet'}</b><small>${esc([c.name, net.drops24 ? `${net.drops24} ${net.drops24 === 1 ? 'Abbruch' : 'Abbrüche'} in 24 Std.` : ids.ping ? 'keine Abbrüche in 24 Std.' : ''].filter(Boolean).join(' · '))}</small></div></button>
+        <div class="kv num"><div><small>Download</small><b class="${slow ? 'w' : ''}">${fmtNum(net.down)}<em>${planD ? `/ ${planD}` : 'Mbit/s'}</em></b></div><div><small>Upload</small><b>${fmtNum(net.up)}<em>${planU ? `/ ${planU}` : 'Mbit/s'}</em></b></div><div><small>Ping</small><b>${fmtNum(net.ping)}<em>ms</em></b></div></div>`;
+    }
+    if (rad.length) {
+      const offIds = new Set(off.devices.map((d) => d.id));
+      html += `<div class="hd sp"><h2>Funknetze</h2><span class="r">Geräte</span></div><div class="kv num">${rad
+        .slice(0, 3)
+        .map((r) => {
+          const offN = r.devices.filter((d) => offIds.has(d)).length;
+          return `<div><small>${esc(r.name)}</small><b>${r.devices.length}${offN ? `<em class="b"> · ${offN} offline</em>` : ''}</b></div>`;
+        })
+        .join('')}</div>`;
+    }
+    return html;
+  }
+
+  _cardServer(ids, ads, panel, now, val) {
+    const c = this._config;
+    const cur = (id) => val(id);
+    const hs = (id) => (this._hist && id ? series(this._hist[id], now - 24 * HOUR, now, 48) : []);
+    const cpu = cur(ids.cpu);
+    const mem = cur(ids.memory);
+    const tmp = cur(ids.temperature);
+    const boot = ts(ids.last_boot && this._hass.states[ids.last_boot] && this._hass.states[ids.last_boot].state);
+    const met = (id, label, sub, v, unit, max, warn, bad) =>
+      id ? `<button class="met" data-more="${esc(id)}"><div><small>${label}</small><b>${sub}</b></div>${spark(hs(id), max, lvl(v, warn, bad))}<div class="val num ${lvl(v, warn, bad)}">${fmtNum(v)}<em> ${unit}</em></div></button>` : '';
+    const mets = met(ids.cpu, 'Prozessor', 'CPU', cpu, '%', 100, 80, 95) + met(ids.memory, 'Arbeitsspeicher', 'RAM', mem, '%', 100, 85, 95) + met(ids.temperature, 'Temperatur', 'Prozessor', tmp, '°C', 100, 75, 85);
+    let html = `<div class="hd"><h2>Server</h2><span class="r">${esc(c.server_name || 'Home Assistant')}${boot ? ` · <b>läuft ${esc(dur(now - boot, false))}</b>` : ''}</span></div>`;
+    html += mets ? `<div>${mets}</div>` : '<div class="empty">Integration „System Monitor“ hinzufügen und Prozessor, Arbeitsspeicher und Temperatur aktivieren.</div>';
+    const disk = cur(ids.disk);
+    const db = cur(ids.database);
+    if (disk !== null || db !== null) {
+      const dbUnit = (ids.database && this._hass.states[ids.database].attributes.unit_of_measurement) || 'MB';
+      html += `<div class="hd sp"><h2>Speicher</h2></div><div class="box num">${
+        disk !== null ? `<div class="bl"><b>Festplatte</b><span class="mu">${fmtNum(disk)} % belegt</span></div><div class="bar"><i class="${lvl(disk, 75, 90)}" style="width:${pct(disk)}%"></i></div>` : ''
+      }${db !== null ? `<div class="bl"><b>Datenbank</b><span class="mu"><b style="color:var(--text)">${fmtNum(db, db < 10 ? 1 : 0)} ${esc(dbUnit)}</b></span></div>` : ''}</div>`;
+    }
+    if (ads.length) {
+      html += `<div class="hd sp"><h2>Add-ons nach Last</h2></div><div class="num">${ads
+        .map((a) => `<div class="row sm"><div class="n"><b class="l">${esc(a.name)}</b></div><span class="v">CPU ${fmtNum(a.cpu, a.cpu < 10 ? 1 : 0)} %${a.memory !== null && a.memory !== undefined ? ` · RAM ${fmtNum(a.memory, a.memory < 10 ? 1 : 0)} %` : ''}</span></div>`)
+        .join('')}</div>`;
+    }
+    if (panel) {
+      const scr = panel.screen ? (panel.screen.state === 'on' ? 'an' : panel.screen.state === 'off' ? 'aus' : '–') : null;
+      html += `<div class="hd sp"><h2>${esc(panel.name)}</h2><span class="r">${esc(panel.host)} · <span class="pill ${panel.online ? 'good' : 'bad'}">${panel.online ? 'online' : 'offline'}</span></span></div>
+        <div class="kv num"><div><small>Temperatur</small><b class="${lvl(panel.temp, 70, 80)}">${fmtNum(panel.temp)}<em>°C</em></b></div><div><small>CPU · RAM</small><b>${fmtNum(panel.cpu)} · ${fmtNum(panel.memory)}<em>%</em></b></div>${
+          scr !== null ? `<div><small>Bildschirm</small><b>${scr}</b></div>` : `<div><small>Status</small><b class="${panel.online ? 'g' : 'b'}">${panel.online ? 'meldet sich' : 'weg'}</b></div>`
+        }</div>`;
+    }
+    return html;
+  }
+
+  _cardBatteries(bats) {
+    const c = this._config;
+    const low = bats.filter((b) => b.level < c.battery_low);
+    const show = bats.slice(0, Math.max(4, Math.min(low.length, 6)));
+    const rest = bats.length - show.length;
+    const cls = (l) => (l < c.battery_critical ? 'b' : l < c.battery_low ? 'w' : '');
+    return `<div class="hd"><h2>Batterien</h2><span class="r num"><b>${low.length}</b> unter ${c.battery_low} % · ${bats.length} Geräte</span></div>
+      <div class="num">${
+        show
+          .map((b) => `<button class="bat" data-more="${esc(b.id)}"><div class="n"><b>${esc(b.name)}</b>${b.type || b.low ? `<small>${esc(b.low ? 'meldet „schwach“' : b.type)}</small>` : ''}</div><div class="bar"><i class="${cls(b.level)}" style="width:${Math.max(3, b.level)}%"></i></div><div class="p ${cls(b.level)}">${b.low ? 'leer' : `${b.level} %`}</div></button>`)
+          .join('') || '<div class="empty">Keine Geräte mit Batterie gefunden.</div>'
+      }</div>
+      ${rest > 0 ? `<div class="foot">${svg(I.chk)}${rest} weitere Geräte mit vollerer Batterie</div>` : ''}`;
+  }
+
+  _cardOffline(off, now) {
+    const n = off.devices.length;
+    return `<div class="hd"><h2>Nicht erreichbar</h2><span class="r">${n ? `<span class="pill bad">${n} ${n === 1 ? 'Gerät' : 'Geräte'}</span>` : '<span class="pill good">alle da</span>'}</span></div>
+      <div>${
+        off.devices
+          .slice(0, 5)
+          .map((d) => `<button class="row" ${off.entities ? `data-more="${esc(d.id)}"` : `data-nav="/config/devices/device/${esc(d.id)}"`}><div class="ico b">${svg(I.off)}</div><div class="n"><b>${esc(d.name)}</b><small>${esc([d.src, d.since ? `seit ${dur(now - d.since, true)} weg` : ''].filter(Boolean).join(' · '))}</small></div></button>`)
+          .join('') || '<div class="empty">Alle Geräte melden sich.</div>'
+      }</div>
+      <div class="foot">${svg(I.chk)}${off.total - n} von ${off.total} ${off.entities ? 'Entitäten' : 'Geräten'} melden sich${n > 5 ? ` · ${n - 5} weitere offline` : ''}</div>`;
+  }
+
+  _cardEvents({ bLast, bTry, backup, boot, drops, off, now }) {
+    const ev = [];
+    if (bLast) ev.push({ t: bLast, text: 'Backup erstellt', pill: ['good', 'ok'] });
+    if (backup && backup.failed && bTry) ev.push({ t: bTry, text: 'Backup fehlgeschlagen', pill: ['bad', 'Backup'] });
+    if (boot) ev.push({ t: boot, text: 'Server neu gestartet', pill: ['', 'Neustart'] });
+    for (const d of drops) ev.push({ t: d.from, text: d.to ? `Internet ${dur(d.ms)} weg` : 'Internet weg', pill: [d.to ? 'warn' : 'bad', 'Internet'] });
+    for (const d of off.devices) if (d.since) ev.push({ t: d.since, text: `${d.name} nicht erreichbar`, pill: ['bad', d.src || 'Gerät'] });
+    const list = ev.filter((x) => now - x.t < 7 * 24 * HOUR).sort((a, b) => b.t - a.t).slice(0, 6);
+    return `<div class="hd"><h2>Zuletzt passiert</h2><span class="r">7 Tage</span></div>
+      <div class="num ev">${
+        list.map((x) => `<div class="row sm"><span class="t">${esc(when(x.t, now))}</span><div class="n"><b class="l">${esc(x.text)}</b></div><span class="pill ${x.pill[0]}">${esc(x.pill[1])}</span></div>`).join('') ||
+        '<div class="empty">Nichts Besonderes in den letzten 7 Tagen.</div>'
+      }</div>`;
+  }
+
+  static getStubConfig() {
+    return { theme: 'auto' };
+  }
+}
+
+if (!customElements.get('ha-sysinfo-card')) {
+  customElements.define('ha-sysinfo-card', HaSysinfoCard);
+  window.customCards = window.customCards || [];
+  window.customCards.push({
+    type: 'ha-sysinfo-card',
+    name: 'ha-sysinfo-card',
+    description: 'Systeminfo auf einen Blick: Updates, Reparaturen, Backup, Server, Internet, Batterien und Geräte, die sich nicht melden.',
+  });
+  console.info(`%c ha-sysinfo-card ${VERSION} `, 'background:#1E9E7A;color:#FFFFFF;border-radius:3px');
+}

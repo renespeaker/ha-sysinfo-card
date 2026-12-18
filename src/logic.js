@@ -1,0 +1,272 @@
+// Reine Rechenfunktionen ohne DOM: was aus den Zuständen von Home Assistant herausgelesen wird.
+
+export const BAD_STATES = ['unavailable', 'unknown'];
+const DAY = 86400000;
+
+export const num = (st) => {
+  if (!st || BAD_STATES.includes(st.state)) return null;
+  const v = Number(st.state);
+  return Number.isFinite(v) ? v : null;
+};
+
+export const ts = (v) => {
+  if (v === null || v === undefined || v === '' || BAD_STATES.includes(v)) return null;
+  const t = new Date(v).getTime();
+  return Number.isFinite(t) ? t : null;
+};
+
+/** Gerätename (vom Nutzer vergeben, sonst vom Hersteller), sonst Anzeigename der Entität. */
+export function deviceName(hass, entityId) {
+  const reg = hass.entities && hass.entities[entityId];
+  const dev = reg && reg.device_id && hass.devices && hass.devices[reg.device_id];
+  if (dev) return dev.name_by_user || dev.name || entityId;
+  const st = hass.states[entityId];
+  return (st && st.attributes && st.attributes.friendly_name) || entityId;
+}
+
+export const platformOf = (hass, id) => (hass.entities && hass.entities[id] && hass.entities[id].platform) || '';
+
+/** Erste Entität einer Integration, deren ID zum Muster passt. Ohne Entitäten-Registry zählt nur die ID. */
+export function findEntity(hass, platform, re) {
+  const ids = Object.keys(hass.states);
+  return ids.find((id) => re.test(id) && (!hass.entities || !platform || platformOf(hass, id) === platform)) || null;
+}
+
+/** Einfache Platzhalter * in Ausschlusslisten. */
+export function matcher(list) {
+  const res = (list || []).map((p) => new RegExp(`^${String(p).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 'i'));
+  return (s) => res.some((r) => r.test(s));
+}
+
+const SRC = { hassio: 'Add-on', hacs: 'HACS', zha: 'Zigbee', mqtt: 'MQTT', matter: 'Matter', esphome: 'ESPHome', shelly: 'Shelly', smlight: 'SLZB', glances: 'Glances' };
+export const sourceLabel = (platform) => SRC[platform] || (platform ? platform.charAt(0).toUpperCase() + platform.slice(1) : '');
+
+// ---------- Updates ----------
+
+export function updates(hass, exclude = () => false) {
+  const ids = Object.keys(hass.states).filter((id) => id.startsWith('update.') && !exclude(id));
+  const pending = [];
+  let current = 0;
+  for (const id of ids) {
+    const st = hass.states[id];
+    if (st.state === 'on') {
+      const a = st.attributes || {};
+      const p = platformOf(hass, id);
+      let src = sourceLabel(p);
+      if (p === 'hassio') src = /core|operating_system|supervisor/.test(id) ? 'System' : 'Add-on';
+      pending.push({ id, title: a.title || a.friendly_name || id, from: a.installed_version || '', to: a.latest_version || '', src, inProgress: !!a.in_progress, skipped: a.skipped_version === a.latest_version });
+    } else if (st.state === 'off') current++;
+  }
+  // Home Assistant selbst zuerst, dann System, dann der Rest nach Namen
+  const rank = (u) => (/home_assistant_core/.test(u.id) ? 0 : /operating_system|supervisor/.test(u.id) ? 1 : 2);
+  pending.sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title, 'de'));
+  return { pending, current, total: pending.length + current };
+}
+
+// ---------- Reparaturen ----------
+
+export function repairs(issues, localize) {
+  return (issues || [])
+    .filter((i) => !i.ignored && !i.dismissed_version)
+    .map((i) => {
+      const dom = i.issue_domain || i.domain;
+      const ph = i.translation_placeholders || {};
+      let title = localize ? localize(`component.${i.domain}.issues.${i.translation_key}.title`, ph) : '';
+      if (!title) title = `${dom}: ${String(i.translation_key || i.issue_id || '').replace(/_/g, ' ')}`;
+      const sub = [sourceLabel(dom), i.breaks_in_ha_version ? `geht ab ${i.breaks_in_ha_version} kaputt` : ''].filter(Boolean).join(' · ');
+      return { id: `${i.domain}.${i.issue_id}`, title, sub, severity: i.severity || 'warning' };
+    })
+    .sort((a, b) => (b.severity === 'error' || b.severity === 'critical') - (a.severity === 'error' || a.severity === 'critical'));
+}
+
+// ---------- Batterien ----------
+
+export function batteries(hass, exclude = () => false) {
+  const out = [];
+  const seen = new Set();
+  for (const [id, st] of Object.entries(hass.states)) {
+    const a = st.attributes || {};
+    if (a.device_class !== 'battery' || exclude(id)) continue;
+    const reg = hass.entities && hass.entities[id];
+    if (reg && reg.hidden) continue;
+    const key = (reg && reg.device_id) || id;
+    if (seen.has(key)) continue;
+    let level = null;
+    if (id.startsWith('sensor.') && a.unit_of_measurement === '%') level = num(st);
+    else if (id.startsWith('binary_sensor.') && (st.state === 'on' || st.state === 'off')) level = st.state === 'on' ? 5 : null;
+    if (level === null) continue;
+    seen.add(key);
+    const name = deviceName(hass, id).replace(/\s*(Batterie|Battery)( level)?$/i, '');
+    out.push({ id, name, level: Math.round(level), type: a.battery_type || a.type || '', low: id.startsWith('binary_sensor.') });
+  }
+  return out.sort((a, b) => a.level - b.level || a.name.localeCompare(b.name, 'de'));
+}
+
+// ---------- Geräte, die sich nicht melden ----------
+
+/** Zigbee2MQTT-Geräte hängen an der „Zigbee2MQTT Bridge“: dann „Zigbee“ statt „MQTT“ anzeigen. */
+export function deviceSource(hass, devId, platform) {
+  const dev = hass.devices && hass.devices[devId];
+  const via = dev && dev.via_device_id && hass.devices[dev.via_device_id];
+  if (platform === 'mqtt' && via && /zigbee2mqtt/i.test(via.name || '')) return 'Zigbee';
+  return sourceLabel(platform);
+}
+
+/** Ein Gerät gilt als nicht erreichbar, wenn alle seine sichtbaren Entitäten „nicht verfügbar“ sind. */
+export function offline(hass, exclude = () => false) {
+  if (!hass.entities || !hass.devices) {
+    const ids = Object.keys(hass.states).filter((id) => hass.states[id].state === 'unavailable' && !exclude(id));
+    return { devices: ids.map((id) => ({ id, name: deviceName(hass, id), src: '', since: ts(hass.states[id].last_changed) })), total: Object.keys(hass.states).length, entities: true };
+  }
+  const byDev = new Map();
+  for (const [id, reg] of Object.entries(hass.entities)) {
+    if (!reg.device_id || reg.hidden || reg.entity_category || !hass.states[id]) continue;
+    if (!byDev.has(reg.device_id)) byDev.set(reg.device_id, []);
+    byDev.get(reg.device_id).push(id);
+  }
+  const devices = [];
+  let total = 0;
+  for (const [devId, ids] of byDev) {
+    const dev = hass.devices[devId];
+    if (!dev || dev.entry_type === 'service' || dev.disabled_by) continue;
+    total++;
+    const name = dev.name_by_user || dev.name || ids[0];
+    if (exclude(name) || ids.some((id) => exclude(id))) continue;
+    if (!ids.every((id) => hass.states[id].state === 'unavailable')) continue;
+    const since = Math.max(...ids.map((id) => ts(hass.states[id].last_changed) || 0)) || null;
+    devices.push({ id: devId, name, src: deviceSource(hass, devId, platformOf(hass, ids[0])), since, model: dev.model || '' });
+  }
+  devices.sort((a, b) => (a.since || 0) - (b.since || 0));
+  return { devices, total };
+}
+
+/** Geräte je Funknetz zählen (Zigbee über ZHA oder Zigbee2MQTT, Matter, Z-Wave). */
+export function radios(hass) {
+  if (!hass.entities || !hass.devices) return [];
+  const sets = { Zigbee: new Set(), Matter: new Set(), 'Z-Wave': new Set() };
+  const z2mBridges = new Set(Object.entries(hass.devices).filter(([, d]) => /zigbee2mqtt bridge/i.test(d.name || '')).map(([id]) => id));
+  for (const reg of Object.values(hass.entities)) {
+    if (!reg.device_id) continue;
+    const dev = hass.devices[reg.device_id];
+    if (reg.platform === 'zha') sets.Zigbee.add(reg.device_id);
+    else if (reg.platform === 'mqtt' && dev && z2mBridges.has(dev.via_device_id)) sets.Zigbee.add(reg.device_id);
+    else if (reg.platform === 'matter') sets.Matter.add(reg.device_id);
+    else if (reg.platform === 'zwave_js') sets['Z-Wave'].add(reg.device_id);
+  }
+  return Object.entries(sets).filter(([, s]) => s.size).map(([name, s]) => ({ name, devices: [...s] }));
+}
+
+// ---------- Add-ons ----------
+
+export function addons(hass) {
+  const list = new Map();
+  for (const id of Object.keys(hass.states)) {
+    const m = /^sensor\.(.+)_(cpu|memory)_percent$/.exec(id);
+    if (!m || (hass.entities && platformOf(hass, id) !== 'hassio')) continue;
+    const name = deviceName(hass, id);
+    if (/^(home assistant (core|supervisor|host|operating system)|supervisor)$/i.test(name)) continue;
+    const e = list.get(name) || { name };
+    e[m[2]] = num(hass.states[id]);
+    list.set(name, e);
+  }
+  return [...list.values()].filter((a) => a.cpu !== null && a.cpu !== undefined).sort((a, b) => (b.cpu || 0) - (a.cpu || 0) || (b.memory || 0) - (a.memory || 0));
+}
+
+// ---------- Verlauf ----------
+
+/** Aus einem Verlauf (minimal, komprimiert: {s, lu}) die Zeiten herauslesen, in denen der Zustand nicht `onState` war. */
+export function outages(hist, onState = 'on', now = Date.now()) {
+  const pts = (hist || []).map((p) => ({ s: p.s !== undefined ? p.s : p.state, t: p.lu !== undefined ? p.lu * 1000 : ts(p.last_changed || p.last_updated) })).filter((p) => p.t);
+  const out = [];
+  let start = null;
+  for (const p of pts) {
+    if (p.s === onState) {
+      if (start !== null) out.push({ from: start, to: p.t });
+      start = null;
+    } else if (p.s === 'off' && start === null) start = p.t;
+  }
+  if (start !== null) out.push({ from: start, to: null });
+  return out.map((o) => ({ ...o, ms: (o.to || now) - o.from }));
+}
+
+/** Verlauf auf n Punkte verdichten (Mittelwert je Abschnitt), für kleine Kurven. */
+export function series(hist, start, end, n = 48) {
+  const pts = (hist || []).map((p) => ({ v: Number(p.s !== undefined ? p.s : p.state), t: p.lu !== undefined ? p.lu * 1000 : ts(p.last_changed) })).filter((p) => Number.isFinite(p.v) && p.t);
+  if (!pts.length) return [];
+  const step = (end - start) / n;
+  const out = [];
+  let j = 0;
+  let last = pts[0].v;
+  for (let i = 0; i < n; i++) {
+    const to = start + step * (i + 1);
+    let sum = 0;
+    let c = 0;
+    while (j < pts.length && pts[j].t <= to) {
+      sum += pts[j].v;
+      c++;
+      last = pts[j].v;
+      j++;
+    }
+    out.push(c ? sum / c : last);
+  }
+  return out;
+}
+
+// ---------- Zusammenfassung für den Kopf ----------
+
+export function summary(d) {
+  const bad = [];
+  const warn = [];
+  if (d.internet && d.internet.online === false) bad.push('Internet weg');
+  for (const b of d.batteries.filter((x) => x.level < d.batteryCritical)) bad.push(`${b.name} fast leer`);
+  if (d.backup && d.backup.stale) bad.push(d.backup.last ? 'Backup zu alt' : 'kein Backup');
+  if (d.backup && d.backup.failed) bad.push('Backup fehlgeschlagen');
+  if (d.offline.length === 1) bad.push(`${d.offline[0].name} offline`);
+  else if (d.offline.length > 1) bad.push(`${d.offline.length} Geräte offline`);
+  if (d.panel && d.panel.online === false) bad.push('Wall Panel meldet sich nicht');
+  for (const r of d.repairs.filter((x) => x.severity === 'error' || x.severity === 'critical')) bad.push(r.title);
+  for (const b of d.batteries.filter((x) => x.level >= d.batteryCritical && x.level < d.batteryLow)) warn.push(`${b.name} ${b.level} %`);
+  const upd = d.updates.filter((u) => !u.skipped);
+  if (upd.length) warn.push(upd.length === 1 ? `Update für ${upd[0].title}` : `${upd.length} Updates bereit`);
+  const rw = d.repairs.filter((x) => x.severity !== 'error' && x.severity !== 'critical');
+  if (rw.length) warn.push(rw.length === 1 ? '1 Reparatur' : `${rw.length} Reparaturen`);
+  for (const w of d.warnings || []) warn.push(w);
+  const items = [...bad, ...warn];
+  const n = items.length;
+  const level = bad.length ? 'bad' : warn.length ? 'warn' : 'good';
+  const title = n === 0 ? 'Alles in Ordnung' : n === 1 ? '1 Sache braucht dich' : `${n} Dinge brauchen dich`;
+  return { level, title, items };
+}
+
+// ---------- Formatierung ----------
+
+export const fmtNum = (v, d = 0) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? '–' : Number(v).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }));
+export const clock = (t) => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+
+/** „heute 03:12“, „gestern 22:40“, „Mo 22:40“, „12.11.“ */
+export function when(t, now = Date.now()) {
+  if (!t) return '–';
+  const d = new Date(t);
+  const n = new Date(now);
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(n) - day(d)) / DAY);
+  if (diff === 0) return `heute ${clock(t)}`;
+  if (diff === -1) return `morgen ${clock(t)}`;
+  if (diff === 1) return `gestern ${clock(t)}`;
+  if (diff > 1 && diff < 7) return `${d.toLocaleDateString('de-DE', { weekday: 'short' }).replace('.', '')} ${clock(t)}`;
+  return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+}
+
+/** Dauer kurz: „14 Min.“, „3 Std.“, „2 Tagen“ (für „seit …“ / „vor …“). */
+export function dur(ms, dativ = true) {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return '–';
+  const m = Math.max(0, Math.round(ms / 60000));
+  if (m < 1) return 'gerade eben';
+  if (m < 60) return `${m} Min.`;
+  const h = Math.round(m / 60);
+  if (h < 48) return `${h} Std.`;
+  const d = Math.round(h / 24);
+  return `${d} ${dativ ? 'Tagen' : 'Tage'}`;
+}
+
+export const pct = (v) => (v === null || v === undefined ? null : Math.max(0, Math.min(100, v)));

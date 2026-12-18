@@ -1,0 +1,26 @@
+# Beispiel: eigene Ansicht fürs Wall Panel. Fast alles findet die Karte selbst;
+# eintragen muss man nur, was sie nicht erraten kann.
+type: panel
+title: System
+path: system
+icon: mdi:server
+cards:
+  - type: custom:ha-sysinfo-card
+    theme: auto                  # light | dark | auto
+    server_name: Mini-PC         # erscheint oben im Server-Block
+    battery_low: 20              # gelb unter 20 %
+    battery_critical: 10         # rot unter 10 %
+    backup_max_age_hours: 50     # älter als gut 2 Tage = rot
+    internet:
+      name: Glasfaser 300        # Tarifname, nur Anzeige
+      plan_down: 300             # gebuchte Mbit/s, zum Vergleich
+      plan_up: 150
+    system:
+      database: sensor.datenbank_groesse   # optional, eigener SQL-Sensor
+    panel:
+      name: Wall Panel
+      host: Raspberry Pi
+      # screen: binary_sensor.wandpanel_bildschirm   # optional
+    exclude:                     # Geräte oder Entitäten, die nie auftauchen sollen
+      - "Gerät im Urlaub*"
+      - sensor.alter_sensor_*
