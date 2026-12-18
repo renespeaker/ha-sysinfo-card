@@ -24,3 +24,6 @@ cards:
     exclude:                     # Geräte oder Entitäten, die nie auftauchen sollen
       - "Gerät im Urlaub*"
       - sensor.alter_sensor_*
+    ignore_integrations:         # Geräte, die sich im Ruhezustand abmelden
+      - icloud
+      - home_connect

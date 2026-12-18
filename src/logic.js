@@ -54,8 +54,33 @@ export function matcher(list) {
   return (s) => res.some((r) => r.test(s));
 }
 
-const SRC = { hassio: 'Add-on', hacs: 'HACS', zha: 'Zigbee', mqtt: 'MQTT', matter: 'Matter', esphome: 'ESPHome', shelly: 'Shelly', smlight: 'SLZB', glances: 'Glances' };
-export const sourceLabel = (platform) => SRC[platform] || (platform ? platform.charAt(0).toUpperCase() + platform.slice(1) : '');
+const SRC = {
+  hassio: 'Add-on', hacs: 'HACS', zha: 'Zigbee', mqtt: 'MQTT', matter: 'Matter', esphome: 'ESPHome', shelly: 'Shelly', smlight: 'SLZB', glances: 'Glances',
+  icloud: 'iCloud', mobile_app: 'App', synology_dsm: 'Synology', dlna_dmr: 'DLNA', home_connect: 'Home Connect', zwave_js: 'Z-Wave', homekit_controller: 'HomeKit',
+  fritz: 'FRITZ!Box', unifi: 'UniFi', tplink: 'TP-Link', hue: 'Hue', sonos: 'Sonos', cast: 'Chromecast', apple_tv: 'Apple TV', samsungtv: 'Samsung TV', webostv: 'LG TV',
+};
+/** Integrationsname lesbar: bekannte Namen, sonst „home_connect“ → „Home Connect“. */
+export const sourceLabel = (platform) => SRC[platform] || (platform ? platform.split('_').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') : '');
+
+/** Integrationen, die gerade nicht laufen (aus config_entries/get). */
+const ENTRY_BAD = { setup_error: 'Fehler beim Start', setup_retry: 'versucht es erneut', migration_error: 'Fehler beim Umstellen', failed_unload: 'hängt' };
+export function brokenIntegrations(entries) {
+  return (entries || [])
+    .filter((e) => !e.disabled_by && ENTRY_BAD[e.state])
+    .map((e) => ({ id: e.entry_id, domain: e.domain, title: e.title || sourceLabel(e.domain), sub: [sourceLabel(e.domain), ENTRY_BAD[e.state], e.reason].filter(Boolean).join(' · '), retry: e.state === 'setup_retry' }));
+}
+
+/** Funkqualität: Zigbee2MQTT-„linkquality“ (0–255) bzw. ZHA-„lqi“; schwach unter der Grenze. */
+export function weakSignals(hass, limit = 40, exclude = () => false) {
+  const out = [];
+  for (const [id, st] of Object.entries(hass.states)) {
+    if (!/^sensor\..+_(linkquality|lqi)$/.test(id) || exclude(id)) continue;
+    const v = num(st);
+    if (v === null || v >= limit) continue;
+    out.push({ id, name: deviceName(hass, id).replace(/\s*(Linkquality|LQI)$/i, ''), lqi: v });
+  }
+  return out.sort((a, b) => a.lqi - b.lqi);
+}
 
 // ---------- Updates ----------
 
@@ -103,6 +128,8 @@ export function batteries(hass, exclude = () => false) {
   for (const [id, st] of Object.entries(hass.states)) {
     const a = st.attributes || {};
     if (a.device_class !== 'battery' || exclude(id)) continue;
+    // Hausspeicher (Ladezustand eines Batteriespeichers) ist keine Gerätebatterie
+    if (/state.of.charge|ladezustand|_soc$|speicher/i.test(`${id} ${a.friendly_name || ''}`)) continue;
     const reg = hass.entities && hass.entities[id];
     if (reg && reg.hidden) continue;
     const key = (reg && reg.device_id) || id;
@@ -129,7 +156,7 @@ export function deviceSource(hass, devId, platform) {
 }
 
 /** Ein Gerät gilt als nicht erreichbar, wenn alle seine sichtbaren Entitäten „nicht verfügbar“ sind. */
-export function offline(hass, exclude = () => false) {
+export function offline(hass, exclude = () => false, ignore = []) {
   if (!hass.entities || !hass.devices) {
     const ids = Object.keys(hass.states).filter((id) => hass.states[id].state === 'unavailable' && !exclude(id));
     return { devices: ids.map((id) => ({ id, name: deviceName(hass, id), src: '', since: ts(hass.states[id].last_changed) })), total: Object.keys(hass.states).length, entities: true };
@@ -148,6 +175,7 @@ export function offline(hass, exclude = () => false) {
     total++;
     const name = dev.name_by_user || dev.name || ids[0];
     if (exclude(name) || ids.some((id) => exclude(id))) continue;
+    if (ignore.includes(platformOf(hass, ids[0]))) continue;
     if (!ids.every((id) => hass.states[id].state === 'unavailable')) continue;
     const since = Math.max(...ids.map((id) => ts(hass.states[id].last_changed) || 0)) || null;
     devices.push({ id: devId, name, src: deviceSource(hass, devId, platformOf(hass, ids[0])), since, model: dev.model || '' });

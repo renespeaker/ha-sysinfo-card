@@ -4,6 +4,9 @@ import {
   deviceName,
   findEntity,
   findSensor,
+  brokenIntegrations,
+  weakSignals,
+  sourceLabel,
   matcher,
   updates,
   repairs,
@@ -20,7 +23,7 @@ import {
   pct,
 } from './logic.js';
 
-const VERSION = '0.1.1';
+const VERSION = '0.2.0';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const HOUR = 3600000;
@@ -228,6 +231,8 @@ class HaSysinfoCard extends HTMLElement {
       p_memory: p ? f(p.memory, 'glances', ['memory_usage'], /^sensor\..*(memory_usage|arbeitsspeicherauslastung)$/) : null,
       p_temp: p ? f(p.temperature, 'glances', ['temperature'], /^sensor\..*(cpu|thermal).*temp/, /cpu|thermal|core/) : null,
       p_screen: p ? p.screen || null : null,
+      p_disk: p ? f(p.disk, 'glances', ['disk_usage'], /^sensor\..*(disk_use_percent|datentragernutzung)$/, /^sensor\.[^.]*?_(datentragernutzung|disk_usage|disk_use_percent)$/) : null,
+      p_uptime: p ? f(p.uptime, 'glances', ['uptime'], /^sensor\..*(uptime|betriebszeit)$/) : null,
     };
   }
 
@@ -337,6 +342,11 @@ class HaSysinfoCard extends HTMLElement {
     } catch (e) {
       this._issues = null; // nur Administratoren dürfen Reparaturen lesen
     }
+    try {
+      this._entries = await h.callWS({ type: 'config_entries/get' });
+    } catch (e) {
+      this._entries = null;
+    }
     this._queue();
   }
 
@@ -366,8 +376,10 @@ class HaSysinfoCard extends HTMLElement {
     // Daten sammeln
     const upd = updates(h, this._exclude);
     const rep = this._issues ? repairs(this._issues, h.localize) : [];
+    const broken = brokenIntegrations(this._entries);
+    const weak = weakSignals(h, c.signal_weak || 40, this._exclude);
     const bats = batteries(h, this._exclude);
-    const off = offline(h, this._exclude);
+    const off = offline(h, this._exclude, c.ignore_integrations || []);
     const rad = radios(h);
     const ads = addons(h).slice(0, 3);
     const boot = ts(st(ids.last_boot) && st(ids.last_boot).state);
@@ -386,7 +398,7 @@ class HaSysinfoCard extends HTMLElement {
 
     const pc = c.panel === false ? null : c.panel || {};
     const panelIds = [ids.p_cpu, ids.p_memory, ids.p_temp].filter(Boolean);
-    const panel = pc && panelIds.length ? { name: pc.name || 'Wall Panel', host: pc.host || 'Raspberry Pi', online: panelIds.some((id) => st(id) && st(id).state !== 'unavailable'), cpu: val(ids.p_cpu), memory: val(ids.p_memory), temp: val(ids.p_temp), screen: st(ids.p_screen) } : null;
+    const panel = pc && panelIds.length ? { name: pc.name || 'Wall Panel', host: pc.host || 'Raspberry Pi', online: panelIds.some((id) => st(id) && st(id).state !== 'unavailable'), cpu: val(ids.p_cpu), memory: val(ids.p_memory), temp: val(ids.p_temp), screen: st(ids.p_screen), disk: val(ids.p_disk), since: ts(st(ids.p_uptime) && st(ids.p_uptime).state) } : null;
 
     const warnings = [];
     const disk = val(ids.disk);
@@ -394,6 +406,7 @@ class HaSysinfoCard extends HTMLElement {
     const temp = val(ids.temperature);
     if (temp !== null && temp >= 80) warnings.push(`Server ${fmtNum(temp)} °C heiß`);
 
+    for (const b of broken) warnings.push(`${b.title} läuft nicht`);
     const sum = summary({ updates: upd.pending, repairs: rep, batteries: bats, batteryLow: c.battery_low, batteryCritical: c.battery_critical, backup, offline: off.devices, internet, panel, warnings });
 
     // Kopf
@@ -410,11 +423,11 @@ class HaSysinfoCard extends HTMLElement {
       `<div><b>${boot ? esc(this._uptime(now - boot)) : '–'}</b><small>Laufzeit</small></div>`,
     ].join('');
 
-    e.c[0].innerHTML = this._cardUpdates(upd, rep);
-    e.c[1].innerHTML = this._cardBackupNet(backup, internet, rad, off, ids, now);
+    e.c[0].innerHTML = this._cardUpdates(upd, rep, broken);
+    e.c[1].innerHTML = this._cardBackupNet(backup, internet, rad, off, ids, now) + this._blockHA(h, now);
     e.c[2].innerHTML = this._cardServer(ids, ads, panel, now, val);
     e.c[3].innerHTML = this._cardBatteries(bats);
-    e.c[4].innerHTML = this._cardOffline(off, now);
+    e.c[4].innerHTML = this._cardOffline(off, now, weak);
     e.c[5].innerHTML = this._cardEvents({ bLast, bTry, backup, boot, drops, off, now });
   }
 
@@ -423,9 +436,9 @@ class HaSysinfoCard extends HTMLElement {
     return d >= 1 ? `${d} T` : `${Math.floor(ms / HOUR)} Std.`;
   }
 
-  _cardUpdates(upd, rep) {
+  _cardUpdates(upd, rep, broken) {
     const n = upd.pending.length;
-    const max = rep.length ? 4 : 7;
+    const max = rep.length || broken.length ? 4 : 7;
     const rows = upd.pending
       .slice(0, max)
       .map((u) => `<button class="row" data-more="${esc(u.id)}"><div class="ico w">${svg(I.up)}</div><div class="n"><b>${esc(u.title)}</b><small>${esc(u.inProgress ? 'wird installiert …' : u.skipped ? `${u.src} · übersprungen` : u.src)}</small></div><div class="ver num">${esc(u.from)} → <b>${esc(u.to)}</b></div></button>`)
@@ -443,7 +456,32 @@ class HaSysinfoCard extends HTMLElement {
             .join('')}</div>`
         : '<div class="empty">Home Assistant meldet keine Probleme.</div>';
     }
+    if (this._entries) {
+      const nb = broken.length;
+      html += `<div class="hd sp"><h2>Integrationen</h2><span class="r">${nb ? `<span class="pill warn">${nb} ${nb === 1 ? 'läuft' : 'laufen'} nicht</span>` : `<span class="pill good">alle laufen</span>`}</span></div>`;
+      html += nb
+        ? `<div>${broken
+            .slice(0, rep.length ? 2 : 4)
+            .map((b) => `<button class="row" data-nav="/config/integrations/integration/${esc(b.domain)}"><div class="ico ${b.retry ? 'w' : 'b'}">${svg(I.warn)}</div><div class="n"><b>${esc(b.title)}</b><small>${esc(b.sub)}</small></div></button>`)
+            .join('')}</div>`
+        : `<div class="empty">${this._entries.filter((x) => !x.disabled_by).length} Integrationen sind geladen.</div>`;
+    }
     return html;
+  }
+
+  /** Home Assistant in Zahlen. */
+  _blockHA(h, now) {
+    const ids = Object.keys(h.states);
+    const autos = ids.filter((id) => id.startsWith('automation.'));
+    const aOn = autos.filter((id) => h.states[id].state === 'on').length;
+    const aBad = autos.filter((id) => h.states[id].state === 'unavailable').length;
+    const unav = ids.filter((id) => h.states[id].state === 'unavailable').length;
+    const integ = this._entries ? new Set(this._entries.filter((x) => !x.disabled_by).map((x) => x.domain)).size : null;
+    const last = autos.map((id) => ({ id, t: ts((h.states[id].attributes || {}).last_triggered) })).filter((x) => x.t).sort((a, b) => b.t - a.t)[0];
+    const ver = (h.config && h.config.version) || '';
+    return `<div class="hd sp"><h2>Home Assistant</h2><span class="r">${ver ? `Version <b>${esc(ver)}</b>` : ''}</span></div>
+      <div class="kv num"><div><small>Integrationen</small><b>${integ === null ? '–' : integ}</b></div><div><small>Entitäten</small><b>${ids.length}${unav ? `<em class="w"> · ${unav} weg</em>` : ''}</b></div><div><small>Automationen</small><b>${aOn}<em>/ ${autos.length}${aBad ? ` · ${aBad} kaputt` : ''}</em></b></div></div>
+      ${last ? `<button class="row sm" data-more="${esc(last.id)}" style="border-top:0"><div class="n"><small>Zuletzt ausgelöst</small><b class="l">${esc((h.states[last.id].attributes || {}).friendly_name || last.id)}</b></div><span class="v mu">${esc(when(last.t, now))}</span></button>` : ''}`;
   }
 
   _cardBackupNet(backup, net, rad, off, ids, now) {
@@ -497,21 +535,29 @@ class HaSysinfoCard extends HTMLElement {
     const db = cur(ids.database);
     if (disk !== null || db !== null) {
       const dbUnit = (ids.database && this._hass.states[ids.database].attributes.unit_of_measurement) || 'MB';
-      html += `<div class="hd sp"><h2>Speicher</h2></div><div class="box num">${
-        disk !== null ? `<div class="bl"><b>Festplatte</b><span class="mu">${fmtNum(disk)} % belegt</span></div><div class="bar"><i class="${lvl(disk, 75, 90)}" style="width:${pct(disk)}%"></i></div>` : ''
-      }${db !== null ? `<div class="bl"><b>Datenbank</b><span class="mu"><b style="color:var(--text)">${fmtNum(db, db < 10 ? 1 : 0)} ${esc(dbUnit)}</b></span></div>` : ''}</div>`;
+      html += `<div class="hd sp"><h2>Speicher</h2></div><div class="kv num">${
+        disk !== null ? `<div><small>Festplatte</small><b class="${lvl(disk, 75, 90)}">${fmtNum(disk)}<em>% belegt</em></b></div>` : ''
+      }${db !== null ? `<div><small>Datenbank</small><b>${fmtNum(db, db < 10 ? 1 : 0)}<em>${esc(dbUnit)}</em></b></div>` : ''}${
+        boot ? `<div><small>Neustart</small><b>${esc(when(boot, now))}</b></div>` : ''
+      }</div>`;
     }
     if (ads.length) {
       html += `<div class="hd sp"><h2>Add-ons nach Last</h2></div><div class="num">${ads
+        .slice(0, panel ? 2 : 3)
         .map((a) => `<div class="row sm"><div class="n"><b class="l">${esc(a.name)}</b></div><span class="v">CPU ${fmtNum(a.cpu, a.cpu < 10 ? 1 : 0)} %${a.memory !== null && a.memory !== undefined ? ` · RAM ${fmtNum(a.memory, a.memory < 10 ? 1 : 0)} %` : ''}</span></div>`)
         .join('')}</div>`;
     }
     if (panel) {
       const scr = panel.screen ? (panel.screen.state === 'on' ? 'an' : panel.screen.state === 'off' ? 'aus' : '–') : null;
       html += `<div class="hd sp"><h2>${esc(panel.name)}</h2><span class="r">${esc(panel.host)} · <span class="pill ${panel.online ? 'good' : 'bad'}">${panel.online ? 'online' : 'offline'}</span></span></div>
-        <div class="kv num"><div><small>Temperatur</small><b class="${lvl(panel.temp, 70, 80)}">${fmtNum(panel.temp)}<em>°C</em></b></div><div><small>CPU · RAM</small><b>${fmtNum(panel.cpu)} · ${fmtNum(panel.memory)}<em>%</em></b></div>${
-          scr !== null ? `<div><small>Bildschirm</small><b>${scr}</b></div>` : `<div><small>Status</small><b class="${panel.online ? 'g' : 'b'}">${panel.online ? 'meldet sich' : 'weg'}</b></div>`
-        }</div>`;
+        <div class="kv num">
+          <div><small>Temperatur</small><b class="${lvl(panel.temp, 70, 80)}">${fmtNum(panel.temp)}<em>°C</em></b></div>
+          <div><small>CPU</small><b class="${lvl(panel.cpu, 80, 95)}">${fmtNum(panel.cpu)}<em>%</em></b></div>
+          <div><small>RAM</small><b class="${lvl(panel.memory, 85, 95)}">${fmtNum(panel.memory)}<em>%</em></b></div>
+          ${panel.disk !== null ? `<div><small>Speicher</small><b class="${lvl(panel.disk, 80, 90)}">${fmtNum(panel.disk)}<em>% belegt</em></b></div>` : ''}
+          ${panel.since ? `<div><small>Läuft seit</small><b>${esc(dur(now - panel.since, false))}</b></div>` : ''}
+          ${scr !== null ? `<div><small>Bildschirm</small><b>${scr}</b></div>` : `<div><small>Status</small><b class="${panel.online ? 'g' : 'b'}">${panel.online ? 'meldet sich' : 'weg'}</b></div>`}
+        </div>`;
     }
     return html;
   }
@@ -531,16 +577,18 @@ class HaSysinfoCard extends HTMLElement {
       ${rest > 0 ? `<div class="foot">${svg(I.chk)}${rest} weitere Geräte mit vollerer Batterie</div>` : ''}`;
   }
 
-  _cardOffline(off, now) {
+  _cardOffline(off, now, weak = []) {
     const n = off.devices.length;
+    const maxOff = weak.length ? 3 : 5;
     return `<div class="hd"><h2>Nicht erreichbar</h2><span class="r">${n ? `<span class="pill bad">${n} ${n === 1 ? 'Gerät' : 'Geräte'}</span>` : '<span class="pill good">alle da</span>'}</span></div>
       <div>${
         off.devices
-          .slice(0, 5)
+          .slice(0, maxOff)
           .map((d) => `<button class="row" ${off.entities ? `data-more="${esc(d.id)}"` : `data-nav="/config/devices/device/${esc(d.id)}"`}><div class="ico b">${svg(I.off)}</div><div class="n"><b>${esc(d.name)}</b><small>${esc([d.src, d.since ? `seit ${dur(now - d.since, true)} weg` : ''].filter(Boolean).join(' · '))}</small></div></button>`)
           .join('') || '<div class="empty">Alle Geräte melden sich.</div>'
       }</div>
-      <div class="foot">${svg(I.chk)}${off.total - n} von ${off.total} ${off.entities ? 'Entitäten' : 'Geräten'} melden sich${n > 5 ? ` · ${n - 5} weitere offline` : ''}</div>`;
+      ${weak.length ? `<div class="hd sp"><h2>Schwaches Signal</h2><span class="r">Zigbee-Linkqualität</span></div><div>${weak.slice(0, 2).map((w) => `<button class="row sm" data-more="${esc(w.id)}"><div class="n"><b class="l">${esc(w.name)}</b></div><span class="v w">${fmtNum(w.lqi)} LQI</span></button>`).join('')}</div>` : ''}
+      <div class="foot">${svg(I.chk)}${off.total - n} von ${off.total} ${off.entities ? 'Entitäten' : 'Geräten'} melden sich${n > maxOff ? ` · ${n - maxOff} weitere offline` : ''}</div>`;
   }
 
   _cardEvents({ bLast, bTry, backup, boot, drops, off, now }) {
