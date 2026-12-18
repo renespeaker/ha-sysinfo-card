@@ -65,7 +65,7 @@ for (const [name, cpu, mem] of [['Frigate', 6.2, 7.4], ['Zigbee2MQTT', 1.1, 2.2]
 }
 
 // Wall Panel (Glances auf dem Raspberry Pi)
-dev('Wandpanel', 'glances', [['sensor.wandpanel_cpu_auslastung', 23, { unit_of_measurement: '%' }, { translation_key: 'cpu_usage' }], ['sensor.wandpanel_arbeitsspeicherauslastung', 41, { unit_of_measurement: '%' }, { translation_key: 'memory_usage' }], ['sensor.wandpanel_rp1_adc_0_temperatur', 39, { unit_of_measurement: '°C' }, { translation_key: 'temperature' }], ['sensor.wandpanel_cpu_thermal_0_temperatur', 52, { unit_of_measurement: '°C' }, { translation_key: 'temperature' }]]);
+dev('Wandpanel', 'glances', [['sensor.wandpanel_cpu_auslastung', 23, { unit_of_measurement: '%' }, { translation_key: 'cpu_usage' }], ['sensor.wandpanel_arbeitsspeicherauslastung', 41, { unit_of_measurement: '%' }, { translation_key: 'memory_usage' }], ['sensor.wandpanel_rp1_adc_0_temperatur', 39, { unit_of_measurement: '°C' }, { translation_key: 'temperature' }], ['sensor.wandpanel_cpu_thermal_0_temperatur', 52, { unit_of_measurement: '°C' }, { translation_key: 'temperature' }], ['sensor.wandpanel_datentragernutzung', 38, { unit_of_measurement: '%' }, { translation_key: 'disk_usage' }], ['sensor.wandpanel_mnt_docker_datentragernutzung', 71, { unit_of_measurement: '%' }, { translation_key: 'disk_usage' }], ['sensor.wandpanel_betriebszeit', iso(3 * 24 * H), { device_class: 'timestamp' }, { translation_key: 'uptime' }]]);
 ent('binary_sensor.wandpanel_bildschirm', 'on', {}, { platform: 'mqtt' });
 
 // Zigbee über Zigbee2MQTT, Matter, Batterien, Ausfälle
@@ -84,6 +84,14 @@ for (let i = 0; i < 9; i++) dev(`Matter-Steckdose ${i + 1}`, 'matter', [[`switch
 dev('Kamera Garage', 'reolink', [['camera.garage', 'unavailable', {}, {}, 14 * 60000], ['binary_sensor.garage_bewegung', 'unavailable', {}, {}, 14 * 60000]]);
 for (let i = 0; i < 90; i++) dev(`Gerät ${i + 1}`, 'demo', [[`light.geraet_${i + 1}`, 'off']]);
 
+ent('sensor.hausspeicher_state_of_charge', 68, { device_class: 'battery', unit_of_measurement: '%', friendly_name: 'Hausspeicher State of Charge' }, { platform: 'e3dc' });
+ent('sensor.steckdose_werkstatt_linkquality', 18, { unit_of_measurement: 'lqi', friendly_name: 'Steckdose Werkstatt Linkquality' }, { platform: 'mqtt' });
+for (let i = 0; i < 42; i++) ent(`automation.regel_${i}`, i < 39 ? 'on' : 'off', { friendly_name: `Regel ${i}`, last_triggered: iso((i + 1) * 47 * 60000) }, { platform: 'automation' });
+states['automation.regel_0'].attributes.friendly_name = 'Licht Flur bei Bewegung';
+const ENTRIES = [
+  ...['zha', 'mqtt', 'matter', 'backup', 'systemmonitor', 'glances', 'ping', 'speedtestdotnet', 'hue', 'sonos', 'reolink', 'met', 'mobile_app', 'icloud'].map((d, i) => ({ entry_id: `e${i}`, domain: d, title: d, state: 'loaded' })),
+  { entry_id: 'x1', domain: 'wetterdienst', title: 'Wetterdienst', state: 'setup_retry', reason: 'Server antwortet nicht' },
+];
 const ISSUES = [{ domain: 'homeassistant', issue_domain: 'wetterdienst', issue_id: 'deprecated', translation_key: 'deprecated_integration', translation_placeholders: { name: 'Wetterdienst' }, severity: 'warning', ignored: false, breaks_in_ha_version: '2027.2.0' }];
 const TR = { 'component.homeassistant.issues.deprecated_integration.title': 'Integration „{name}“ ist veraltet' };
 
@@ -120,9 +128,11 @@ for (const [file, dark] of shots) {
       entities: ${JSON.stringify(entities)},
       devices: ${JSON.stringify(devices)},
       themes: { darkMode: ${dark} },
+      config: { version: '2026.12.2' },
       localize: (k, ph) => (TR[k] || '').replace(/\\{(\\w+)\\}/g, (m, x) => (ph && ph[x]) || m),
       loadBackendTranslation: async () => {},
       callWS: async (msg) => {
+        if (msg.type === 'config_entries/get') return ${JSON.stringify(ENTRIES)};
         if (msg.type === 'repairs/list_issues') return { issues: ${JSON.stringify(ISSUES)} };
         if (msg.type === 'history/history_during_period') return Object.fromEntries(msg.entity_ids.filter((id) => HIST[id]).map((id) => [id, HIST[id]]));
         throw new Error('unbekannt ' + msg.type);

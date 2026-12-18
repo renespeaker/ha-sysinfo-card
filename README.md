@@ -15,20 +15,22 @@ Die Karte hat dasselbe Aussehen wie die anderen Wall-Panel-Karten (`ha-cam-card`
 - **Kopfzeile als Ampel:** „Alles in Ordnung“ (grün) oder „3 Dinge brauchen dich“ mit den wichtigsten Punkten darunter. Rot bei leeren Batterien, Geräten, die sich nicht melden, fehlendem oder fehlgeschlagenem Backup, Internet-Ausfall; Gelb bei Updates, Reparaturen und schwachen Batterien. Rechts Updates, Reparaturen, letztes Backup, Anzahl Geräte und Laufzeit.
 - **Updates:** alle `update.*`-Elemente mit „ist → wird“-Version (Home Assistant, Betriebssystem, Add-ons, HACS, Geräte-Firmware). Antippen öffnet das Update.
 - **Reparaturen:** die Liste aus *Einstellungen → Reparaturen* (nur für Administratoren lesbar).
+- **Integrationen:** welche Integrationen nicht laden oder es gerade erneut versuchen.
 - **Backup:** letztes erfolgreiches und nächstes geplantes automatisches Backup; rot, wenn es zu alt ist oder der letzte Versuch fehlschlug.
 - **Internet:** online/offline, seit wann, Abbrüche der letzten 24 Stunden, Download/Upload/Ping, auf Wunsch im Vergleich zum gebuchten Tarif.
+- **Home Assistant in Zahlen:** Version, Integrationen, Entitäten (davon nicht verfügbar), Automationen (aktiv / gesamt) und welche zuletzt ausgelöst hat.
 - **Funknetze:** Anzahl der Zigbee- (ZHA oder Zigbee2MQTT), Matter- und Z-Wave-Geräte und wie viele davon offline sind.
 - **Server:** Prozessor, Arbeitsspeicher und Temperatur mit 24-Stunden-Verlauf, Festplatte, Datenbank, die Add-ons mit der meisten Last und wie lange der Server schon läuft.
-- **Wall Panel:** Temperatur, CPU und RAM des Rechners hinter dem Panel (z. B. Raspberry Pi über Glances), optional ob der Bildschirm an ist.
-- **Batterien:** die leersten zuerst, gelb unter 20 %, rot unter 10 %.
-- **Nicht erreichbar:** Geräte, deren Entitäten alle „nicht verfügbar“ sind, mit Funkart und seit wann.
+- **Wall Panel:** Temperatur, CPU, RAM, Speicher und Laufzeit des Rechners hinter dem Panel (z. B. Raspberry Pi über Glances), optional ob der Bildschirm an ist.
+- **Batterien:** die leersten zuerst, gelb unter 20 %, rot unter 10 %. Der Ladezustand eines Hausspeichers zählt nicht dazu.
+- **Nicht erreichbar:** Geräte, deren Entitäten alle „nicht verfügbar“ sind, mit Funkart und seit wann; darunter Zigbee-Geräte mit schwachem Signal.
 - **Zuletzt passiert:** Backups, Neustarts, Internet-Abbrüche und Ausfälle der letzten 7 Tage.
 
 Was fehlt, blendet die Karte aus oder sagt, welche Integration dafür nötig ist.
 
 ## Was in Home Assistant eingerichtet sein sollte
 
-Die Karte sucht die Entitäten selbst. Dafür braucht es diese Integrationen (*Einstellungen → Geräte & Dienste → Integration hinzufügen*):
+Die Karte sucht die Entitäten selbst, über ihren festen internen Schlüssel; das klappt auch, wenn Home Assistant auf Deutsch eingestellt ist und die Entitäten deutsche Namen haben. Dafür braucht es diese Integrationen (*Einstellungen → Geräte & Dienste → Integration hinzufügen*):
 
 | Bereich | Integration | Hinweis |
 |---|---|---|
@@ -74,8 +76,10 @@ Alle Optionen stehen in [examples/wandpanel.yaml](examples/wandpanel.yaml):
 | `internet` | – | `name`, `plan_down`, `plan_up`; Entitäten `ping`, `download`, `upload`, `latency` nur, wenn sie nicht gefunden werden |
 | `system` | – | `database` (eigener Sensor für die Datenbankgröße); `cpu`, `memory`, `disk`, `temperature`, `last_boot` nur bei Bedarf |
 | `backup` | – | `last`, `last_attempted`, `next`, `state` nur bei Bedarf |
-| `panel` | automatisch | `name`, `host`, `screen` (Entität an/aus), `cpu`, `memory`, `temperature`; `panel: false` blendet den Block aus |
+| `panel` | automatisch | `name`, `host`, `screen` (Entität an/aus), `cpu`, `memory`, `temperature`, `disk`, `uptime`; `panel: false` blendet den Block aus |
 | `exclude` | – | Liste von Entitäts-IDs oder Gerätenamen, `*` als Platzhalter |
+| `ignore_integrations` | – | Integrationen, deren Geräte nie als „nicht erreichbar“ zählen, z. B. `[icloud, home_connect]` für Handys und Geräte, die sich im Ruhezustand abmelden |
+| `signal_weak` | `40` | Zigbee-Linkqualität (0–255), unter der ein Gerät als „schwaches Signal“ erscheint |
 | `height` | ganze Ansicht | Höhe der Karte |
 
 ### Datenbankgröße (optional)
