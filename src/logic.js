@@ -323,3 +323,159 @@ export function dur(ms, dativ = true) {
 }
 
 export const pct = (v) => (v === null || v === undefined ? null : Math.max(0, Math.min(100, v)));
+
+// ---------- Registry-Helfer ----------
+
+/** Alle Entitäten einer Integration (aus der Registry) mit Gerät und Übersetzungsschlüssel. */
+export function platformEntities(hass, platform) {
+  if (!hass.entities) return [];
+  return Object.entries(hass.entities)
+    .filter(([id, r]) => r.platform === platform && hass.states[id])
+    .map(([id, r]) => ({ id, tk: r.translation_key || '', dev: r.device_id || '', st: hass.states[id] }));
+}
+
+const devName = (hass, id) => (hass.devices && hass.devices[id] && (hass.devices[id].name_by_user || hass.devices[id].name)) || '';
+
+// ---------- NAS (Synology DSM) ----------
+
+/** Synology-NAS: Volumes, Laufwerke, Temperatur, Last, Netz, Sicherheit. Ein NAS reicht (das erste gefundene). */
+export function synology(hass) {
+  const ents = platformEntities(hass, 'synology_dsm');
+  if (!ents.length) return null;
+  const main = ents.find((e) => e.tk === 'cpu_total_load') || ents.find((e) => e.tk === 'memory_real_usage');
+  if (!main) return null;
+  const mainName = devName(hass, main.dev) || 'NAS';
+  const onMain = (tk) => ents.find((e) => e.dev === main.dev && e.tk === tk);
+  const v = (e) => (e ? num(e.st) : null);
+  const short = (dev) => {
+    const n = devName(hass, dev).replace(mainName, '').replace(/[()]/g, '').trim();
+    return n.replace(/^Drive/i, 'Laufwerk').replace(/^Volume/i, 'Volume') || n;
+  };
+  const byDev = new Map();
+  for (const e of ents) {
+    if (!byDev.has(e.dev)) byDev.set(e.dev, []);
+    byDev.get(e.dev).push(e);
+  }
+  const volumes = [];
+  const drives = [];
+  for (const [dev, list] of byDev) {
+    const get = (tk) => list.find((e) => e.tk === tk);
+    if (get('volume_status') || get('volume_percentage_used')) {
+      volumes.push({ name: short(dev), pct: v(get('volume_percentage_used')), status: (get('volume_status') || {}).st ? get('volume_status').st.state : null, temp: v(get('volume_disk_temp_avg')), id: (get('volume_percentage_used') || get('volume_status')).id });
+    }
+    if (get('disk_status') || get('disk_smart_status')) {
+      const temp = list.find((e) => !e.tk && e.id.startsWith('sensor.') && (e.st.attributes || {}).device_class === 'temperature');
+      const bad = get('disk_exceed_bad_sector_thr');
+      const life = get('disk_below_remain_life_thr');
+      drives.push({ name: short(dev), status: get('disk_status') ? get('disk_status').st.state : null, smart: get('disk_smart_status') ? get('disk_smart_status').st.state : null, temp: v(temp), badSectors: !!(bad && bad.st.state === 'on'), lowLife: !!(life && life.st.state === 'on'), id: (get('disk_status') || get('disk_smart_status')).id });
+    }
+  }
+  const sec = ents.find((e) => e.dev === main.dev && e.tk === 'status' && e.id.startsWith('binary_sensor.'));
+  const temp = ents.find((e) => e.dev === main.dev && !e.tk && e.id.startsWith('sensor.') && (e.st.attributes || {}).device_class === 'temperature');
+  const upd = ents.find((e) => e.id.startsWith('update.') && /dsm/.test(e.id));
+  const sortN = (a, b) => a.name.localeCompare(b.name, 'de', { numeric: true });
+  return {
+    name: mainName,
+    cpu: v(onMain('cpu_total_load')),
+    memory: v(onMain('memory_real_usage')),
+    up: v(onMain('network_up')),
+    down: v(onMain('network_down')),
+    netUnit: (onMain('network_up') && onMain('network_up').st.attributes.unit_of_measurement) || '',
+    temp: v(temp),
+    tempId: temp ? temp.id : null,
+    insecure: !!(sec && sec.st.state === 'on'),
+    dsmUpdate: !!(upd && upd.st.state === 'on'),
+    volumes: volumes.sort(sortN),
+    drives: drives.sort(sortN),
+    online: main.st.state !== 'unavailable',
+  };
+}
+
+/** Normal-Zustände von Synology (englische Rohwerte der Integration). */
+export const nasOk = (s) => !s || /^(normal|initialized|not_initialized|background|unknown)$/i.test(s);
+
+// ---------- Zigbee-Koordinator (SMLIGHT SLZB) ----------
+
+export function coordinator(hass) {
+  const ents = platformEntities(hass, 'smlight');
+  if (!ents.length) return null;
+  const get = (tk) => ents.find((e) => e.tk === tk);
+  const eth = get('ethernet');
+  const inet = ents.find((e) => e.id.startsWith('binary_sensor.') && /internet/.test(e.id));
+  const temps = ents.filter((e) => e.tk === 'zigbee_temperature').map((e) => num(e.st)).filter((x) => x !== null);
+  const fw = ents.filter((e) => e.id.startsWith('update.') && e.st.state === 'on').length;
+  const any = ents.find((e) => e.st.state !== 'unavailable');
+  return {
+    name: devName(hass, ents[0].dev) || 'Koordinator',
+    online: !!any && (!eth || eth.st.state === 'on'),
+    ethernet: eth ? eth.st.state === 'on' : null,
+    internet: inet ? inet.st.state === 'on' : null,
+    core: get('core_temperature') ? num(get('core_temperature').st) : null,
+    zigbee: temps.length ? Math.max(...temps) : null,
+    mode: get('device_mode') ? get('device_mode').st.state : '',
+    fwUpdates: fw,
+    id: (eth || ents[0]).id,
+  };
+}
+
+// ---------- System Monitor: Festplatte, Netz, Last ----------
+
+const VIRTUAL_NIC = /_(lo|docker\d*|hassio|tailscale\d*|veth\w*|br-\w+|virbr\d*|wg\d*)$/;
+
+/** Belegung der Hauptpartition in %: direkt, sonst aus belegt/frei gerechnet. */
+export function diskPercent(hass) {
+  const ents = platformEntities(hass, 'systemmonitor');
+  const shortest = (tk) => ents.filter((e) => e.tk === tk).sort((a, b) => a.id.length - b.id.length)[0];
+  const p = shortest('disk_use_percent');
+  if (p && num(p.st) !== null) return { pct: num(p.st), id: p.id };
+  const used = shortest('disk_use');
+  const free = shortest('disk_free');
+  const u = used ? num(used.st) : null;
+  const f = free ? num(free.st) : null;
+  if (u === null || f === null || u + f <= 0) return null;
+  return { pct: (u / (u + f)) * 100, id: used.id, used: u, total: u + f, unit: used.st.attributes.unit_of_measurement || 'GiB' };
+}
+
+/** Netzwerk-Durchsatz der echten Schnittstelle (nicht lo, docker, hassio, tailscale …). */
+export function network(hass) {
+  const ents = platformEntities(hass, 'systemmonitor');
+  const pick = (tk) => ents.filter((e) => e.tk === tk && !VIRTUAL_NIC.test(e.id)).sort((a, b) => (num(b.st) || 0) - (num(a.st) || 0))[0];
+  const i = pick('throughput_network_in');
+  const o = pick('throughput_network_out');
+  if (!i && !o) return null;
+  return { in: i ? num(i.st) : null, out: o ? num(o.st) : null, unit: ((i || o).st.attributes || {}).unit_of_measurement || '', inId: i && i.id, outId: o && o.id };
+}
+
+export function load(hass) {
+  const ents = platformEntities(hass, 'systemmonitor');
+  const g = (tk) => {
+    const e = ents.find((x) => x.tk === tk);
+    return e ? num(e.st) : null;
+  };
+  const l = [g('load_1m'), g('load_5m'), g('load_15m')];
+  return l.some((x) => x !== null) ? l : null;
+}
+
+// ---------- Updates bündeln ----------
+
+/** Viele Updates desselben Geräts (z. B. Synology-Pakete) zu einer Zeile zusammenfassen. */
+export function groupUpdates(hass, pending, min = 3) {
+  const devOf = (id) => (hass.entities && hass.entities[id] && hass.entities[id].device_id) || '';
+  const counts = new Map();
+  for (const u of pending) {
+    const d = devOf(u.id);
+    if (d) counts.set(d, (counts.get(d) || 0) + 1);
+  }
+  const out = [];
+  const done = new Set();
+  for (const u of pending) {
+    const d = devOf(u.id);
+    if (d && counts.get(d) >= min) {
+      if (done.has(d)) continue;
+      done.add(d);
+      const items = pending.filter((x) => devOf(x.id) === d);
+      out.push({ group: true, id: d, title: devName(hass, d) || u.src, count: items.length, names: items.map((x) => x.title), src: u.src });
+    } else out.push(u);
+  }
+  return out;
+}
