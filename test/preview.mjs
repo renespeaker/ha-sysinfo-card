@@ -39,8 +39,19 @@ for (let i = 0; i < 30; i++) up(`paket_${i}`, `Paket ${i}`, '1.0', '', false, i 
 const sm = (id, tk, v, unit) => ent(`sensor.system_monitor_${id}`, v, { unit_of_measurement: unit }, { platform: 'systemmonitor', translation_key: tk });
 sm('prozessornutzung', 'processor_use', 9, '%');
 sm('arbeitsspeichernutzung', 'memory_use_percent', 58, '%');
-sm('datentragernutzung', 'disk_use_percent', 16.2, '%');
-sm('prozessortemperatur', 'processor_temperature', 47, '°C');
+// wie in einer VM: keine Prozessortemperatur, Festplatte nur als belegt/frei, mehrere Netzwerkschnittstellen
+sm('massenspeicher_belegt', 'disk_use', 41.6, 'GiB');
+sm('massenspeicher_frei', 'disk_free', 187.3, 'GiB');
+sm('massenspeicher_belegt_mnt_data', 'disk_use', 2.1, 'GiB');
+sm('massenspeicher_frei_mnt_data', 'disk_free', 0.4, 'GiB');
+sm('last_1_min', 'load_1m', 0.42, '');
+sm('last_5_min', 'load_5m', 0.37, '');
+sm('last_15_min', 'load_15m', 0.31, '');
+sm('netzwerkdurchsatz_eingehend_enp6s18', 'throughput_network_in', 1.84, 'MB/s');
+sm('netzwerkdurchsatz_ausgehend_enp6s18', 'throughput_network_out', 0.62, 'MB/s');
+sm('netzwerkdurchsatz_eingehend_docker0', 'throughput_network_in', 3.9, 'MB/s');
+sm('netzwerkdurchsatz_ausgehend_docker0', 'throughput_network_out', 3.9, 'MB/s');
+sm('netzwerkdurchsatz_eingehend_lo', 'throughput_network_in', 9.2, 'MB/s');
 ent('sensor.system_monitor_last_boot', iso(12 * 24 * H + 5 * H), { device_class: 'timestamp' }, { platform: 'systemmonitor' });
 ent('sensor.datenbank_groesse', 2.9, { unit_of_measurement: 'GB' }, { platform: 'sql' });
 
@@ -68,6 +79,45 @@ for (const [name, cpu, mem] of [['Frigate', 6.2, 7.4], ['Zigbee2MQTT', 1.1, 2.2]
 dev('Wandpanel', 'glances', [['sensor.wandpanel_cpu_auslastung', 23, { unit_of_measurement: '%' }, { translation_key: 'cpu_usage' }], ['sensor.wandpanel_arbeitsspeicherauslastung', 41, { unit_of_measurement: '%' }, { translation_key: 'memory_usage' }], ['sensor.wandpanel_rp1_adc_0_temperatur', 39, { unit_of_measurement: '°C' }, { translation_key: 'temperature' }], ['sensor.wandpanel_cpu_thermal_0_temperatur', 52, { unit_of_measurement: '°C' }, { translation_key: 'temperature' }], ['sensor.wandpanel_datentragernutzung', 38, { unit_of_measurement: '%' }, { translation_key: 'disk_usage' }], ['sensor.wandpanel_mnt_docker_datentragernutzung', 71, { unit_of_measurement: '%' }, { translation_key: 'disk_usage' }], ['sensor.wandpanel_betriebszeit', iso(3 * 24 * H), { device_class: 'timestamp' }, { translation_key: 'uptime' }]]);
 ent('binary_sensor.wandpanel_bildschirm', 'on', {}, { platform: 'mqtt' });
 
+// NAS (Synology DSM): Hauptgerät, ein Volume, zwei Laufwerke
+const nas = dev('NAS', 'synology_dsm', [
+  ['sensor.nas_cpu_auslastung_gesamt', 7, { unit_of_measurement: '%' }, { translation_key: 'cpu_total_load' }],
+  ['sensor.nas_arbeitsspeicher_belegt_real', 31, { unit_of_measurement: '%' }, { translation_key: 'memory_real_usage' }],
+  ['sensor.nas_upload_durchsatz', 0.3, { unit_of_measurement: 'MB/s' }, { translation_key: 'network_up' }],
+  ['sensor.nas_download_durchsatz', 2.4, { unit_of_measurement: 'MB/s' }, { translation_key: 'network_down' }],
+  ['sensor.nas_temperatur', 44, { unit_of_measurement: '°C', device_class: 'temperature' }],
+  ['binary_sensor.nas_sicherheitsstatus', 'off', { device_class: 'safety' }, { translation_key: 'status' }],
+  ['update.nas_dsm_update', 'off', { title: 'DSM', installed_version: '7.3.1', latest_version: '7.3.1' }],
+]);
+dev('NAS (Volume 1)', 'synology_dsm', [
+  ['sensor.nas_volume_1_status', 'normal', {}, { translation_key: 'volume_status' }],
+  ['sensor.nas_volume_1_belegt', 62.4, { unit_of_measurement: '%' }, { translation_key: 'volume_percentage_used' }],
+  ['sensor.nas_volume_1_durchschnittliche_temperatur', 37, { unit_of_measurement: '°C' }, { translation_key: 'volume_disk_temp_avg' }],
+], { via_device_id: nas });
+for (const [i, t] of [[1, 36], [2, 38]]) dev(`NAS (Drive ${i})`, 'synology_dsm', [
+  [`sensor.nas_drive_${i}_status`, 'normal', {}, { translation_key: 'disk_status' }],
+  [`sensor.nas_drive_${i}_smart_status`, 'normal', {}, { translation_key: 'disk_smart_status' }],
+  [`sensor.nas_drive_${i}_temperatur`, t, { unit_of_measurement: '°C', device_class: 'temperature' }],
+  [`binary_sensor.nas_drive_${i}_defekte_sektoren`, 'off', {}, { translation_key: 'disk_exceed_bad_sector_thr' }],
+  [`binary_sensor.nas_drive_${i}_restlebensdauer`, 'off', {}, { translation_key: 'disk_below_remain_life_thr' }],
+], { via_device_id: nas });
+// Paket-Updates auf dem NAS: werden zu einer Zeile gebündelt
+for (const [i, name] of ['Container Manager', 'Hyper Backup', 'Synology Photos', 'Active Insight'].entries()) {
+  const id = `update.nas_paket_${i}`;
+  states[id] = { entity_id: id, state: 'on', attributes: { title: name, installed_version: '1.0', latest_version: '1.1', friendly_name: name }, last_changed: iso(H), last_updated: iso(H) };
+  entities[id] = { entity_id: id, platform: 'synology_dsm', device_id: nas };
+}
+
+// Zigbee-Koordinator (SMLIGHT)
+dev('SLZB-Koordinator', 'smlight', [
+  ['binary_sensor.slzb_ethernet', 'on', { device_class: 'connectivity' }, { translation_key: 'ethernet' }],
+  ['binary_sensor.slzb_internet', 'on', { device_class: 'connectivity' }],
+  ['sensor.slzb_core_temperatur', 47, { unit_of_measurement: '°C' }, { translation_key: 'core_temperature' }],
+  ['sensor.slzb_zigbee_temperatur', 41, { unit_of_measurement: '°C' }, { translation_key: 'zigbee_temperature' }],
+  ['sensor.slzb_verbindungsmodus', 'eth', {}, { translation_key: 'device_mode' }],
+  ['update.slzb_core_firmware', 'off', {}],
+]);
+
 // Zigbee über Zigbee2MQTT, Matter, Batterien, Ausfälle
 const bridge = dev('Zigbee2MQTT Bridge', 'mqtt', [['binary_sensor.zigbee2mqtt_bridge_connection_state', 'on']]);
 const bat = (name, platform, level, type, extra = [], ago) =>
@@ -89,7 +139,7 @@ ent('sensor.steckdose_werkstatt_linkquality', 18, { unit_of_measurement: 'lqi', 
 for (let i = 0; i < 42; i++) ent(`automation.regel_${i}`, i < 39 ? 'on' : 'off', { friendly_name: `Regel ${i}`, last_triggered: iso((i + 1) * 47 * 60000) }, { platform: 'automation' });
 states['automation.regel_0'].attributes.friendly_name = 'Licht Flur bei Bewegung';
 const ENTRIES = [
-  ...['zha', 'mqtt', 'matter', 'backup', 'systemmonitor', 'glances', 'ping', 'speedtestdotnet', 'hue', 'sonos', 'reolink', 'met', 'mobile_app', 'icloud'].map((d, i) => ({ entry_id: `e${i}`, domain: d, title: d, state: 'loaded' })),
+  ...['zha', 'mqtt', 'matter', 'backup', 'systemmonitor', 'glances', 'ping', 'speedtestdotnet', 'hue', 'sonos', 'reolink', 'met', 'mobile_app', 'icloud', 'synology_dsm', 'smlight'].map((d, i) => ({ entry_id: `e${i}`, domain: d, title: d, state: 'loaded' })),
   { entry_id: 'x1', domain: 'wetterdienst', title: 'Wetterdienst', state: 'setup_retry', reason: 'Server antwortet nicht' },
 ];
 const ISSUES = [{ domain: 'homeassistant', issue_domain: 'wetterdienst', issue_id: 'deprecated', translation_key: 'deprecated_integration', translation_placeholders: { name: 'Wetterdienst' }, severity: 'warning', ignored: false, breaks_in_ha_version: '2027.2.0' }];
@@ -100,7 +150,7 @@ const curve = (base, amp, spikes = {}) => Array.from({ length: 97 }, (_, i) => (
 const HIST = {
   'sensor.system_monitor_prozessornutzung': curve(8, 2, { 30: 6, 60: 12, 61: 9 }),
   'sensor.system_monitor_arbeitsspeichernutzung': curve(56, 1.2),
-  'sensor.system_monitor_prozessortemperatur': curve(46, 2, { 60: 7 }),
+  'sensor.system_monitor_last_5_min': curve(0.35, 0.08, { 60: 0.5, 61: 0.3 }),
   'binary_sensor.internet': [
     { s: 'on', lu: (NOW - 7 * 24 * H) / 1000 },
     { s: 'off', lu: new Date('2026-12-13T09:15:00+01:00').getTime() / 1000 },

@@ -326,8 +326,164 @@ function dur(ms, dativ = true) {
 
 const pct = (v) => (v === null || v === undefined ? null : Math.max(0, Math.min(100, v)));
 
+// ---------- Registry-Helfer ----------
 
-const VERSION = '0.2.0';
+/** Alle Entitäten einer Integration (aus der Registry) mit Gerät und Übersetzungsschlüssel. */
+function platformEntities(hass, platform) {
+  if (!hass.entities) return [];
+  return Object.entries(hass.entities)
+    .filter(([id, r]) => r.platform === platform && hass.states[id])
+    .map(([id, r]) => ({ id, tk: r.translation_key || '', dev: r.device_id || '', st: hass.states[id] }));
+}
+
+const devName = (hass, id) => (hass.devices && hass.devices[id] && (hass.devices[id].name_by_user || hass.devices[id].name)) || '';
+
+// ---------- NAS (Synology DSM) ----------
+
+/** Synology-NAS: Volumes, Laufwerke, Temperatur, Last, Netz, Sicherheit. Ein NAS reicht (das erste gefundene). */
+function synology(hass) {
+  const ents = platformEntities(hass, 'synology_dsm');
+  if (!ents.length) return null;
+  const main = ents.find((e) => e.tk === 'cpu_total_load') || ents.find((e) => e.tk === 'memory_real_usage');
+  if (!main) return null;
+  const mainName = devName(hass, main.dev) || 'NAS';
+  const onMain = (tk) => ents.find((e) => e.dev === main.dev && e.tk === tk);
+  const v = (e) => (e ? num(e.st) : null);
+  const short = (dev) => {
+    const n = devName(hass, dev).replace(mainName, '').replace(/[()]/g, '').trim();
+    return n.replace(/^Drive/i, 'Laufwerk').replace(/^Volume/i, 'Volume') || n;
+  };
+  const byDev = new Map();
+  for (const e of ents) {
+    if (!byDev.has(e.dev)) byDev.set(e.dev, []);
+    byDev.get(e.dev).push(e);
+  }
+  const volumes = [];
+  const drives = [];
+  for (const [dev, list] of byDev) {
+    const get = (tk) => list.find((e) => e.tk === tk);
+    if (get('volume_status') || get('volume_percentage_used')) {
+      volumes.push({ name: short(dev), pct: v(get('volume_percentage_used')), status: (get('volume_status') || {}).st ? get('volume_status').st.state : null, temp: v(get('volume_disk_temp_avg')), id: (get('volume_percentage_used') || get('volume_status')).id });
+    }
+    if (get('disk_status') || get('disk_smart_status')) {
+      const temp = list.find((e) => !e.tk && e.id.startsWith('sensor.') && (e.st.attributes || {}).device_class === 'temperature');
+      const bad = get('disk_exceed_bad_sector_thr');
+      const life = get('disk_below_remain_life_thr');
+      drives.push({ name: short(dev), status: get('disk_status') ? get('disk_status').st.state : null, smart: get('disk_smart_status') ? get('disk_smart_status').st.state : null, temp: v(temp), badSectors: !!(bad && bad.st.state === 'on'), lowLife: !!(life && life.st.state === 'on'), id: (get('disk_status') || get('disk_smart_status')).id });
+    }
+  }
+  const sec = ents.find((e) => e.dev === main.dev && e.tk === 'status' && e.id.startsWith('binary_sensor.'));
+  const temp = ents.find((e) => e.dev === main.dev && !e.tk && e.id.startsWith('sensor.') && (e.st.attributes || {}).device_class === 'temperature');
+  const upd = ents.find((e) => e.id.startsWith('update.') && /dsm/.test(e.id));
+  const sortN = (a, b) => a.name.localeCompare(b.name, 'de', { numeric: true });
+  return {
+    name: mainName,
+    cpu: v(onMain('cpu_total_load')),
+    memory: v(onMain('memory_real_usage')),
+    up: v(onMain('network_up')),
+    down: v(onMain('network_down')),
+    netUnit: (onMain('network_up') && onMain('network_up').st.attributes.unit_of_measurement) || '',
+    temp: v(temp),
+    tempId: temp ? temp.id : null,
+    insecure: !!(sec && sec.st.state === 'on'),
+    dsmUpdate: !!(upd && upd.st.state === 'on'),
+    volumes: volumes.sort(sortN),
+    drives: drives.sort(sortN),
+    online: main.st.state !== 'unavailable',
+  };
+}
+
+/** Normal-Zustände von Synology (englische Rohwerte der Integration). */
+const nasOk = (s) => !s || /^(normal|initialized|not_initialized|background|unknown)$/i.test(s);
+
+// ---------- Zigbee-Koordinator (SMLIGHT SLZB) ----------
+
+function coordinator(hass) {
+  const ents = platformEntities(hass, 'smlight');
+  if (!ents.length) return null;
+  const get = (tk) => ents.find((e) => e.tk === tk);
+  const eth = get('ethernet');
+  const inet = ents.find((e) => e.id.startsWith('binary_sensor.') && /internet/.test(e.id));
+  const temps = ents.filter((e) => e.tk === 'zigbee_temperature').map((e) => num(e.st)).filter((x) => x !== null);
+  const fw = ents.filter((e) => e.id.startsWith('update.') && e.st.state === 'on').length;
+  const any = ents.find((e) => e.st.state !== 'unavailable');
+  return {
+    name: devName(hass, ents[0].dev) || 'Koordinator',
+    online: !!any && (!eth || eth.st.state === 'on'),
+    ethernet: eth ? eth.st.state === 'on' : null,
+    internet: inet ? inet.st.state === 'on' : null,
+    core: get('core_temperature') ? num(get('core_temperature').st) : null,
+    zigbee: temps.length ? Math.max(...temps) : null,
+    mode: get('device_mode') ? get('device_mode').st.state : '',
+    fwUpdates: fw,
+    id: (eth || ents[0]).id,
+  };
+}
+
+// ---------- System Monitor: Festplatte, Netz, Last ----------
+
+const VIRTUAL_NIC = /_(lo|docker\d*|hassio|tailscale\d*|veth\w*|br-\w+|virbr\d*|wg\d*)$/;
+
+/** Belegung der Hauptpartition in %: direkt, sonst aus belegt/frei gerechnet. */
+function diskPercent(hass) {
+  const ents = platformEntities(hass, 'systemmonitor');
+  const shortest = (tk) => ents.filter((e) => e.tk === tk).sort((a, b) => a.id.length - b.id.length)[0];
+  const p = shortest('disk_use_percent');
+  if (p && num(p.st) !== null) return { pct: num(p.st), id: p.id };
+  const used = shortest('disk_use');
+  const free = shortest('disk_free');
+  const u = used ? num(used.st) : null;
+  const f = free ? num(free.st) : null;
+  if (u === null || f === null || u + f <= 0) return null;
+  return { pct: (u / (u + f)) * 100, id: used.id, used: u, total: u + f, unit: used.st.attributes.unit_of_measurement || 'GiB' };
+}
+
+/** Netzwerk-Durchsatz der echten Schnittstelle (nicht lo, docker, hassio, tailscale …). */
+function network(hass) {
+  const ents = platformEntities(hass, 'systemmonitor');
+  const pick = (tk) => ents.filter((e) => e.tk === tk && !VIRTUAL_NIC.test(e.id)).sort((a, b) => (num(b.st) || 0) - (num(a.st) || 0))[0];
+  const i = pick('throughput_network_in');
+  const o = pick('throughput_network_out');
+  if (!i && !o) return null;
+  return { in: i ? num(i.st) : null, out: o ? num(o.st) : null, unit: ((i || o).st.attributes || {}).unit_of_measurement || '', inId: i && i.id, outId: o && o.id };
+}
+
+function load(hass) {
+  const ents = platformEntities(hass, 'systemmonitor');
+  const g = (tk) => {
+    const e = ents.find((x) => x.tk === tk);
+    return e ? num(e.st) : null;
+  };
+  const l = [g('load_1m'), g('load_5m'), g('load_15m')];
+  return l.some((x) => x !== null) ? l : null;
+}
+
+// ---------- Updates bündeln ----------
+
+/** Viele Updates desselben Geräts (z. B. Synology-Pakete) zu einer Zeile zusammenfassen. */
+function groupUpdates(hass, pending, min = 3) {
+  const devOf = (id) => (hass.entities && hass.entities[id] && hass.entities[id].device_id) || '';
+  const counts = new Map();
+  for (const u of pending) {
+    const d = devOf(u.id);
+    if (d) counts.set(d, (counts.get(d) || 0) + 1);
+  }
+  const out = [];
+  const done = new Set();
+  for (const u of pending) {
+    const d = devOf(u.id);
+    if (d && counts.get(d) >= min) {
+      if (done.has(d)) continue;
+      done.add(d);
+      const items = pending.filter((x) => devOf(x.id) === d);
+      out.push({ group: true, id: d, title: devName(hass, d) || u.src, count: items.length, names: items.map((x) => x.title), src: u.src });
+    } else out.push(u);
+  }
+  return out;
+}
+
+
+const VERSION = '0.3.0';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const HOUR = 3600000;
@@ -341,6 +497,7 @@ const I = {
   up: 'M12 3 5 10h4v6h6v-6h4zM5 18h14v3H5z',
   wrench: 'M22.7 19 13.6 9.9c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z',
   save: 'M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7zm-5 16a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm3-10H5V5h10z',
+  radio: 'M4 13h16a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1zm1 5h2v-2H5zm4 0h2v-2H9zm2-8.5V12h2V9.5zM12 4a8 8 0 0 0-5.7 2.3l1.4 1.4A6 6 0 0 1 12 6a6 6 0 0 1 4.3 1.7l1.4-1.4A8 8 0 0 0 12 4z',
   globe: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.9 6h-3a15 15 0 0 0-1.3-3.9A8 8 0 0 1 18.9 8zM12 4c.8 1.2 1.5 2.5 1.9 4h-3.8c.4-1.5 1.1-2.8 1.9-4zM4.3 14a8 8 0 0 1 0-4h3.4a16 16 0 0 0 0 4zm.8 2h3a15 15 0 0 0 1.3 3.9A8 8 0 0 1 5.1 16zm3-8h-3a8 8 0 0 1 4.3-3.9C8.8 5.3 8.4 6.6 8.1 8zM12 20c-.8-1.2-1.5-2.5-1.9-4h3.8c-.4 1.5-1.1 2.8-1.9 4zm2.3-6H9.7a14 14 0 0 1 0-4h4.6a14 14 0 0 1 0 4zm.3 5.9c.6-1.2 1-2.5 1.3-3.9h3a8 8 0 0 1-4.3 3.9zM16.3 14a16 16 0 0 0 0-4h3.4a8 8 0 0 1 0 4z',
   off: 'M2 5.3 3.3 4 20 20.7 18.7 22l-3-3H4V8h2.3zM20 8v10.2L9.8 8z',
   chk: 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z',
@@ -444,6 +601,17 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
 .bat:first-child{border-top:0}
 .bat .p{text-align:right;font-weight:800;font-size:14px}
 .ev .t{width:92px;flex:none;color:var(--muted);white-space:nowrap}
+
+/* untere Reihe: drei oder (mit NAS) vier Karten */
+.bottom{grid-column:1 / -1;display:grid;gap:12px;grid-template-columns:400px 400px 432px;min-height:0}
+.bottom.four{grid-template-columns:repeat(4,minmax(0,1fr))}
+.bottom.four .bat{grid-template-columns:1fr 60px 44px}
+.bottom.four .ev .t{width:84px}
+.bottom.four .ev .pill{display:none}
+.kv.k4{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.kv.k4>div{padding:6px 8px}
+.kv.k4 b{font-size:14px}
+.row .bar{width:70px;flex:none}
 `;
 
 /** Kleine Verlaufskurve, Werte 0..max. */
@@ -460,6 +628,8 @@ function spark(vals, max, cls = '') {
   return `<svg class="spark ${cls}" viewBox="0 0 200 30" preserveAspectRatio="none"><path class="f" d="${d} V30 H0Z"/><path d="${d}"/></svg>`;
 }
 
+const NAS_TXT = { normal: 'in Ordnung', degraded: 'beschädigt', crashed: 'ausgefallen', warning: 'Warnung', failing: 'fällt aus', abnormal: 'auffällig', not_initialized: 'nicht eingerichtet', initialized: 'in Ordnung', background: 'prüft im Hintergrund' };
+const nasText = (s) => (s ? NAS_TXT[String(s).toLowerCase()] || s : '–');
 const lvl = (v, warn, bad) => (v === null ? '' : v >= bad ? 'b' : v >= warn ? 'w' : '');
 
 class HaSysinfoCard extends HTMLElement {
@@ -521,6 +691,7 @@ class HaSysinfoCard extends HTMLElement {
       memory: f(s.memory, 'systemmonitor', ['memory_use_percent'], /^sensor\..*memory_usage$/),
       disk: f(s.disk, 'systemmonitor', ['disk_use_percent'], /^sensor\..*disk_usage/, /_$|disk_use_percent$|nutzung$/),
       temperature: f(s.temperature, 'systemmonitor', ['processor_temperature'], /^sensor\..*processor_temperature/),
+      load: f(s.load, 'systemmonitor', ['load_5m'], /^sensor\..*load_5m/),
       last_boot: boot(),
       database: s.database || null,
       backup_last: f(b.last, 'backup', ['last_successful_automatic_backup'], /^sensor\..*last_successful_automatic_backup$/),
@@ -551,13 +722,11 @@ class HaSysinfoCard extends HTMLElement {
       <div class="card" id="c1"></div>
       <div class="card" id="c2"></div>
       <div class="card" id="c3"></div>
-      <div class="card" id="c4"></div>
-      <div class="card" id="c5"></div>
-      <div class="card" id="c6"></div>
+      <div class="bottom" id="bottom"><div class="card" id="c4"></div><div class="card" id="c5"></div><div class="card" id="c7"></div><div class="card" id="c6"></div></div>
     </div>`;
     const root = this.shadowRoot;
     const $ = (id) => root.getElementById(id);
-    this._el = { stage: root.querySelector('.stage'), head: $('head'), badge: $('badge'), ttl: $('ttl'), sub: $('sub'), stats: $('stats'), c: [1, 2, 3, 4, 5, 6].map((i) => $(`c${i}`)) };
+    this._el = { stage: root.querySelector('.stage'), head: $('head'), badge: $('badge'), ttl: $('ttl'), sub: $('sub'), stats: $('stats'), c: [1, 2, 3, 4, 5, 6, 7].map((i) => $(`c${i}`)), bottom: $('bottom') };
     root.addEventListener('click', (ev) => this._onClick(ev));
     this._hist = {};
     this._issues = null;
@@ -622,7 +791,7 @@ class HaSysinfoCard extends HTMLElement {
         return {};
       }
     };
-    const [day, week] = await Promise.all([get([ids.cpu, ids.memory, ids.temperature], 24), get([ids.ping], 24 * 7)]);
+    const [day, week] = await Promise.all([get([ids.cpu, ids.memory, ids.temperature || ids.load], 24), get([ids.ping], 24 * 7)]);
     this._hist = { ...day, ...week, _at: now };
     this._queue();
   }
@@ -705,7 +874,13 @@ class HaSysinfoCard extends HTMLElement {
     const panel = pc && panelIds.length ? { name: pc.name || 'Wall Panel', host: pc.host || 'Raspberry Pi', online: panelIds.some((id) => st(id) && st(id).state !== 'unavailable'), cpu: val(ids.p_cpu), memory: val(ids.p_memory), temp: val(ids.p_temp), screen: st(ids.p_screen), disk: val(ids.p_disk), since: ts(st(ids.p_uptime) && st(ids.p_uptime).state) } : null;
 
     const warnings = [];
-    const disk = val(ids.disk);
+    const dp = ids.disk ? null : diskPercent(h);
+    const disk = ids.disk ? val(ids.disk) : dp && dp.pct;
+    const net = network(h);
+    const coord = c.coordinator === false ? null : coordinator(h);
+    const nas = c.nas === false ? null : synology(h);
+    if (coord && !coord.online) warnings.push(`${coord.name} nicht erreichbar`);
+    if (nas) for (const w of this._nasWarnings(nas)) warnings.push(w);
     if (disk !== null && disk >= 85) warnings.push(`Festplatte ${fmtNum(disk)} % voll`);
     const temp = val(ids.temperature);
     if (temp !== null && temp >= 80) warnings.push(`Server ${fmtNum(temp)} °C heiß`);
@@ -727,12 +902,56 @@ class HaSysinfoCard extends HTMLElement {
       `<div><b>${boot ? esc(this._uptime(now - boot)) : '–'}</b><small>Laufzeit</small></div>`,
     ].join('');
 
-    e.c[0].innerHTML = this._cardUpdates(upd, rep, broken);
-    e.c[1].innerHTML = this._cardBackupNet(backup, internet, rad, off, ids, now) + this._blockHA(h, now);
-    e.c[2].innerHTML = this._cardServer(ids, ads, panel, now, val);
+    e.c[0].innerHTML = this._cardUpdates({ ...upd, pending: groupUpdates(h, upd.pending) }, rep, broken);
+    e.c[1].innerHTML = this._cardBackupNet(backup, internet, rad, off, ids, now, coord) + this._blockHA(h, now);
+    e.c[2].innerHTML = this._cardServer(ids, ads, panel, now, val, { disk, dp, net });
     e.c[3].innerHTML = this._cardBatteries(bats);
     e.c[4].innerHTML = this._cardOffline(off, now, weak);
     e.c[5].innerHTML = this._cardEvents({ bLast, bTry, backup, boot, drops, off, now });
+    e.bottom.classList.toggle('four', !!nas);
+    e.c[6].style.display = nas ? '' : 'none';
+    if (nas) e.c[6].innerHTML = this._cardNas(nas);
+  }
+
+  _nasWarnings(nas) {
+    const w = [];
+    if (!nas.online) return [`${nas.name} nicht erreichbar`];
+    for (const v of nas.volumes) {
+      if (!nasOk(v.status)) w.push(`${nas.name}: ${v.name} ${nasText(v.status)}`);
+      else if (v.pct !== null && v.pct >= 85) w.push(`${nas.name}: ${v.name} ${fmtNum(v.pct)} % voll`);
+    }
+    for (const d of nas.drives) {
+      if (d.badSectors || d.lowLife || !nasOk(d.status) || !nasOk(d.smart)) w.push(`${nas.name}: ${d.name} prüfen`);
+      else if (d.temp !== null && d.temp >= 55) w.push(`${nas.name}: ${d.name} ${fmtNum(d.temp)} °C`);
+    }
+    if (nas.insecure) w.push(`${nas.name}: Sicherheitsberater meldet Probleme`);
+    return w;
+  }
+
+  _cardNas(nas) {
+    const warn = this._nasWarnings(nas);
+    const vols = nas.volumes
+      .slice(0, 2)
+      .map((v) => {
+        const ok = nasOk(v.status);
+        const cls = !ok ? 'b' : lvl(v.pct, 80, 90);
+        return `<button class="row sm" data-more="${esc(v.id)}"><div class="n"><b>${esc(v.name)}</b><small class="${ok ? '' : 'b'}">${esc(nasText(v.status))}</small></div><div class="bar"><i class="${cls}" style="width:${Math.max(3, v.pct || 0)}%"></i></div><span class="v num ${cls}">${fmtNum(v.pct)} %</span></button>`;
+      })
+      .join('');
+    const drives = nas.drives
+      .slice(0, 4)
+      .map((d) => {
+        const bad = d.badSectors || d.lowLife || !nasOk(d.status) || !nasOk(d.smart);
+        const sub = d.badSectors ? 'defekte Sektoren' : d.lowLife ? 'Lebensdauer fast erreicht' : !nasOk(d.status) ? nasText(d.status) : !nasOk(d.smart) ? `SMART ${nasText(d.smart)}` : 'in Ordnung';
+        return `<button class="row sm" data-more="${esc(d.id)}"><div class="n"><b>${esc(d.name)}</b><small class="${bad ? 'b' : ''}">${esc(sub)}</small></div><span class="v num ${lvl(d.temp, 50, 55)}">${d.temp !== null ? `${fmtNum(d.temp)} °C` : ''}</span></button>`;
+      })
+      .join('');
+    const nd = nas.down !== null || nas.up !== null;
+    return `<div class="hd"><h2>NAS</h2><span class="r">${esc(nas.name)} · <span class="pill ${!nas.online ? 'bad' : warn.length ? 'warn' : 'good'}">${!nas.online ? 'offline' : warn.length ? 'prüfen' : 'in Ordnung'}</span></span></div>
+      <div>${vols}${drives}</div>
+      <div class="kv k4 num" style="margin-top:auto"><div><small>CPU</small><b class="${lvl(nas.cpu, 80, 95)}">${fmtNum(nas.cpu)}<em>%</em></b></div><div><small>RAM</small><b class="${lvl(nas.memory, 85, 95)}">${fmtNum(nas.memory)}<em>%</em></b></div><div><small>Temp.</small><b class="${lvl(nas.temp, 60, 70)}">${fmtNum(nas.temp)}<em>°C</em></b></div>${
+        nd ? `<div><small>Netz ↓↑</small><b>${fmtNum(nas.down, nas.down < 10 ? 1 : 0)}<em>/</em>${fmtNum(nas.up, nas.up < 10 ? 1 : 0)}</b></div>` : `<div><small>Sicherheit</small><b class="${nas.insecure ? 'w' : 'g'}">${nas.insecure ? 'prüfen' : 'ok'}</b></div>`
+      }</div>`;
   }
 
   _uptime(ms) {
@@ -745,7 +964,7 @@ class HaSysinfoCard extends HTMLElement {
     const max = rep.length || broken.length ? 4 : 7;
     const rows = upd.pending
       .slice(0, max)
-      .map((u) => `<button class="row" data-more="${esc(u.id)}"><div class="ico w">${svg(I.up)}</div><div class="n"><b>${esc(u.title)}</b><small>${esc(u.inProgress ? 'wird installiert …' : u.skipped ? `${u.src} · übersprungen` : u.src)}</small></div><div class="ver num">${esc(u.from)} → <b>${esc(u.to)}</b></div></button>`)
+      .map((u) => u.group ? `<button class="row" data-nav="/config/devices/device/${esc(u.id)}"><div class="ico w">${svg(I.up)}</div><div class="n"><b>${esc(u.title)}</b><small>${esc(u.names.slice(0, 3).join(', '))}${u.count > 3 ? ' …' : ''}</small></div><div class="ver num"><b>${u.count} Pakete</b></div></button>` : `<button class="row" data-more="${esc(u.id)}"><div class="ico w">${svg(I.up)}</div><div class="n"><b>${esc(u.title)}</b><small>${esc(u.inProgress ? 'wird installiert …' : u.skipped ? `${u.src} · übersprungen` : u.src)}</small></div><div class="ver num">${esc(u.from)} → <b>${esc(u.to)}</b></div></button>`)
       .join('');
     const more = n > max ? `${n - max} weitere · ` : '';
     let html = `<div class="hd"><h2>Updates</h2><span class="r">${n ? `<span class="pill warn num">${n} bereit</span>` : '<span class="pill good">aktuell</span>'}</span></div>
@@ -788,7 +1007,7 @@ class HaSysinfoCard extends HTMLElement {
       ${last ? `<button class="row sm" data-more="${esc(last.id)}" style="border-top:0"><div class="n"><small>Zuletzt ausgelöst</small><b class="l">${esc((h.states[last.id].attributes || {}).friendly_name || last.id)}</b></div><span class="v mu">${esc(when(last.t, now))}</span></button>` : ''}`;
   }
 
-  _cardBackupNet(backup, net, rad, off, ids, now) {
+  _cardBackupNet(backup, net, rad, off, ids, now, coord) {
     let html = '';
     if (backup) {
       const ok = !backup.stale && !backup.failed;
@@ -819,10 +1038,16 @@ class HaSysinfoCard extends HTMLElement {
         })
         .join('')}</div>`;
     }
+    if (coord) {
+      const t = Math.max(coord.core || 0, coord.zigbee || 0) || null;
+      const sub = ['Zigbee-Koordinator', coord.ethernet === null ? '' : coord.ethernet ? 'LAN verbunden' : 'LAN getrennt', coord.mode ? `Modus ${coord.mode}` : '', coord.fwUpdates ? 'Firmware-Update bereit' : ''].filter(Boolean).join(' · ');
+      if (!rad.length) html += `<div class="hd sp"><h2>Funknetze</h2></div>`;
+      html += `<button class="row" style="${rad.length ? '' : 'border-top:0'}" data-more="${esc(coord.id)}"><div class="ico ${coord.online ? 'g' : 'b'}">${svg(I.radio)}</div><div class="n"><b>${esc(coord.name)}</b><small>${esc(sub)}</small></div><span class="v num ${lvl(t, 65, 75)}">${t ? `${fmtNum(t)} °C` : ''}</span></button>`;
+    }
     return html;
   }
 
-  _cardServer(ids, ads, panel, now, val) {
+  _cardServer(ids, ads, panel, now, val, x = {}) {
     const c = this._config;
     const cur = (id) => val(id);
     const hs = (id) => (this._hist && id ? series(this._hist[id], now - 24 * HOUR, now, 48) : []);
@@ -830,19 +1055,20 @@ class HaSysinfoCard extends HTMLElement {
     const mem = cur(ids.memory);
     const tmp = cur(ids.temperature);
     const boot = ts(ids.last_boot && this._hass.states[ids.last_boot] && this._hass.states[ids.last_boot].state);
-    const met = (id, label, sub, v, unit, max, warn, bad) =>
-      id ? `<button class="met" data-more="${esc(id)}"><div><small>${label}</small><b>${sub}</b></div>${spark(hs(id), max, lvl(v, warn, bad))}<div class="val num ${lvl(v, warn, bad)}">${fmtNum(v)}<em> ${unit}</em></div></button>` : '';
-    const mets = met(ids.cpu, 'Prozessor', 'CPU', cpu, '%', 100, 80, 95) + met(ids.memory, 'Arbeitsspeicher', 'RAM', mem, '%', 100, 85, 95) + met(ids.temperature, 'Temperatur', 'Prozessor', tmp, '°C', 100, 75, 85);
+    const met = (id, label, sub, v, unit, max, warn, bad, dig = 0) =>
+      id ? `<button class="met" data-more="${esc(id)}"><div><small>${label}</small><b>${sub}</b></div>${spark(hs(id), max, lvl(v, warn, bad))}<div class="val num ${lvl(v, warn, bad)}">${fmtNum(v, dig)}<em> ${unit}</em></div></button>` : '';
+    const mets = met(ids.cpu, 'Prozessor', 'CPU', cpu, '%', 100, 80, 95) + met(ids.memory, 'Arbeitsspeicher', 'RAM', mem, '%', 100, 85, 95) + (ids.temperature ? met(ids.temperature, 'Temperatur', 'Prozessor', tmp, '°C', 100, 75, 85) : met(ids.load, 'Systemlast', 'Ø 5 Minuten', cur(ids.load), '', 4, 2, 4, 2));
     let html = `<div class="hd"><h2>Server</h2><span class="r">${esc(c.server_name || 'Home Assistant')}${boot ? ` · <b>läuft ${esc(dur(now - boot, false))}</b>` : ''}</span></div>`;
     html += mets ? `<div>${mets}</div>` : '<div class="empty">Integration „System Monitor“ hinzufügen und Prozessor, Arbeitsspeicher und Temperatur aktivieren.</div>';
-    const disk = cur(ids.disk);
+    const disk = x.disk !== undefined ? x.disk : cur(ids.disk);
     const db = cur(ids.database);
+    const net = x.net;
     if (disk !== null || db !== null) {
       const dbUnit = (ids.database && this._hass.states[ids.database].attributes.unit_of_measurement) || 'MB';
       html += `<div class="hd sp"><h2>Speicher</h2></div><div class="kv num">${
         disk !== null ? `<div><small>Festplatte</small><b class="${lvl(disk, 75, 90)}">${fmtNum(disk)}<em>% belegt</em></b></div>` : ''
       }${db !== null ? `<div><small>Datenbank</small><b>${fmtNum(db, db < 10 ? 1 : 0)}<em>${esc(dbUnit)}</em></b></div>` : ''}${
-        boot ? `<div><small>Neustart</small><b>${esc(when(boot, now))}</b></div>` : ''
+        net ? `<div><small>Netz ↓ / ↑ ${esc(net.unit)}</small><b>${fmtNum(net.in, net.in < 10 ? 1 : 0)}<em>/</em> ${fmtNum(net.out, net.out < 10 ? 1 : 0)}</b></div>` : boot ? `<div><small>Neustart</small><b>${esc(when(boot, now))}</b></div>` : ''
       }</div>`;
     }
     if (ads.length) {

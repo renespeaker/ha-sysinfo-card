@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { updates, batteries, offline, outages, summary, when, dur, matcher, radios } from '../src/logic.js';
+import { updates, batteries, offline, outages, summary, when, dur, matcher, radios, synology, coordinator, diskPercent, network, groupUpdates } from '../src/logic.js';
 
 const S = (state, attributes = {}, last_changed = '2026-12-18T10:00:00Z') => ({ state, attributes, last_changed });
 
@@ -69,4 +69,46 @@ test('Zeiten', () => {
   assert.equal(when(new Date('2026-12-17T22:40:00+01:00').getTime(), now), 'gestern 22:40');
   assert.equal(dur(14 * 60000), '14 Min.');
   assert.equal(dur(2 * 86400000 + 3600000), '2 Tagen');
+});
+
+test('NAS, Koordinator, Festplatte, Netz, Bündeln', () => {
+  const states = {};
+  const entities = {};
+  const devices = { n: { name: 'NAS' }, d1: { name: 'NAS (Drive 1)' }, v1: { name: 'NAS (Volume 1)' }, z: { name: 'SLZB' } };
+  const e = (id, s, platform, dev, tk, attrs = {}) => {
+    states[id] = { state: String(s), attributes: attrs };
+    entities[id] = { platform, device_id: dev, translation_key: tk };
+  };
+  e('sensor.cpu', 7, 'synology_dsm', 'n', 'cpu_total_load');
+  e('sensor.temp', 44, 'synology_dsm', 'n', undefined, { device_class: 'temperature' });
+  e('sensor.v1', 'normal', 'synology_dsm', 'v1', 'volume_status');
+  e('sensor.v1p', 91, 'synology_dsm', 'v1', 'volume_percentage_used');
+  e('sensor.d1', 'normal', 'synology_dsm', 'd1', 'disk_status');
+  e('binary_sensor.d1bad', 'on', 'synology_dsm', 'd1', 'disk_exceed_bad_sector_thr');
+  e('sensor.d1t', 39, 'synology_dsm', 'd1', undefined, { device_class: 'temperature' });
+  for (let i = 0; i < 3; i++) e(`update.p${i}`, 'on', 'synology_dsm', 'n');
+  e('binary_sensor.eth', 'off', 'smlight', 'z', 'ethernet');
+  e('sensor.zt', 52, 'smlight', 'z', 'zigbee_temperature');
+  e('sensor.belegt', 40, 'systemmonitor', null, 'disk_use', { unit_of_measurement: 'GiB' });
+  e('sensor.frei', 160, 'systemmonitor', null, 'disk_free');
+  e('sensor.belegt_mnt', 9, 'systemmonitor', null, 'disk_use');
+  e('sensor.frei_mnt', 1, 'systemmonitor', null, 'disk_free');
+  e('sensor.in_enp6s18', 1.5, 'systemmonitor', null, 'throughput_network_in', { unit_of_measurement: 'MB/s' });
+  e('sensor.in_docker0', 9, 'systemmonitor', null, 'throughput_network_in');
+  const hass = { states, entities, devices };
+  const nas = synology(hass);
+  assert.equal(nas.temp, 44);
+  assert.equal(nas.volumes[0].name, 'Volume 1');
+  assert.equal(nas.volumes[0].pct, 91);
+  assert.equal(nas.drives[0].name, 'Laufwerk 1');
+  assert.equal(nas.drives[0].badSectors, true);
+  assert.equal(nas.drives[0].temp, 39);
+  const z = coordinator(hass);
+  assert.equal(z.online, false);
+  assert.equal(z.zigbee, 52);
+  assert.equal(diskPercent(hass).pct, 20);
+  assert.equal(network(hass).in, 1.5);
+  const g = groupUpdates(hass, [{ id: 'update.p0', title: 'A' }, { id: 'update.p1', title: 'B' }, { id: 'update.p2', title: 'C' }, { id: 'update.core', title: 'Core' }]);
+  assert.equal(g.length, 2);
+  assert.equal(g[0].count, 3);
 });
