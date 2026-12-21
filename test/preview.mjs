@@ -156,8 +156,8 @@ const curve = (base, amp, spikes = {}) => Array.from({ length: 97 }, (_, i) => (
 const HIST = {
   'sensor.system_monitor_prozessornutzung': curve(8, 2, { 30: 6, 60: 12, 61: 9 }),
   'sensor.system_monitor_arbeitsspeichernutzung': curve(56, 1.2),
-  'sensor.system_monitor_last_5_min': curve(0.35, 0.08, { 60: 0.5, 61: 0.3 }),
-  'sensor.wandpanel_cpu_thermal_0_temperatur': curve(50, 3, { 56: 6, 57: 9, 58: 7 }),
+  'sensor.system_monitor_last_15_min': curve(0.35, 0.08, { 60: 0.5, 61: 0.3 }),
+  'sensor.wandpanel_prozessorlast': curve(0.55, 0.12, { 57: 0.6 }),
   'sensor.wandpanel_cpu_auslastung': curve(20, 5, { 57: 25 }),
   'sensor.wandpanel_arbeitsspeicherauslastung': curve(40, 1.5),
   'binary_sensor.internet': [

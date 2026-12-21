@@ -764,7 +764,7 @@ class HaSysinfoCard extends HTMLElement {
       memory: f(s.memory, 'systemmonitor', ['memory_use_percent'], /^sensor\..*memory_usage$/),
       disk: f(s.disk, 'systemmonitor', ['disk_use_percent'], /^sensor\..*disk_usage/, /_$|disk_use_percent$|nutzung$/),
       temperature: f(s.temperature, 'systemmonitor', ['processor_temperature'], /^sensor\..*processor_temperature/),
-      load: f(s.load, 'systemmonitor', ['load_5m'], /^sensor\..*load_5m/),
+      load: f(s.load, 'systemmonitor', ['load_15m', 'load_5m'], /^sensor\..*load_(15|5)m/, /15/),
       swap: f(s.swap, 'systemmonitor', ['swap_use_percent'], /^sensor\..*swap_use_percent/),
       last_boot: boot(),
       database: s.database || null,
@@ -869,7 +869,7 @@ class HaSysinfoCard extends HTMLElement {
         return {};
       }
     };
-    const [day, week] = await Promise.all([get([ids.cpu, ids.memory, ids.temperature || ids.load, ids.p_temp, ids.p_cpu, ids.p_memory], 24), get([ids.ping], 24 * 7)]);
+    const [day, week] = await Promise.all([get([ids.cpu, ids.memory, ids.load, ids.p_load, ids.p_cpu, ids.p_memory], 24), get([ids.ping], 24 * 7)]);
     this._hist = { ...day, ...week, _at: now };
     this._queue();
   }
@@ -1146,11 +1146,11 @@ class HaSysinfoCard extends HTMLElement {
     };
     /** Server und Wall Panel haben denselben Aufbau: Kopf, drei Kurven (CPU, RAM, Temperatur oder Last), vier Kacheln. */
     const block = (o, first) => {
-      const third = o.tempId ? met(o.tempId, 'Temperatur', 'Prozessor', o.temp, '°C', 100, o.tw, o.tb) : met(o.loadId, 'Systemlast', o.loadLabel, o.load, '', 4, 2, 4, 2);
+      const third = met(o.loadId, 'Systemlast', 'Ø 15 Minuten', o.load, '', 4, 2, 4, 2);
       const mets = met(o.cpuId, 'Prozessor', 'CPU', o.cpu, '%', 100, 80, 95) + met(o.memId, 'Arbeitsspeicher', 'RAM', o.mem, '%', 100, 85, 95) + third;
       const tiles = [
         o.disk !== null && o.disk !== undefined ? tile('Festplatte', `${fmtNum(o.disk)}<em>% belegt</em>`, lvl(o.disk, 80, 90)) : '',
-        o.tempId && o.load !== null && o.load !== undefined ? tile('Systemlast', fmtNum(o.load, 2), lvl(o.load, 2, 4)) : o.swap !== null && o.swap !== undefined ? tile('Swap', `${fmtNum(o.swap)}<em>%</em>`, lvl(o.swap, 50, 80)) : '',
+        tile('Temperatur', `${fmtNum(o.temp)}<em>°C</em>`, lvl(o.temp, o.tw, o.tb)),
         o.net ? tile('Netz ↓ / ↑', o.net) : '',
         ...(o.extra || []),
       ].filter(Boolean);
@@ -1167,7 +1167,7 @@ class HaSysinfoCard extends HTMLElement {
       {
         title: 'Server', right: esc(c.server_name || 'Home Assistant'), since: boot, online: true,
         cpuId: ids.cpu, cpu: val(ids.cpu), memId: ids.memory, mem: val(ids.memory),
-        tempId: ids.temperature, temp: val(ids.temperature), tw: 75, tb: 85,
+        temp: val(ids.temperature), tw: 75, tb: 85,
         loadId: ids.load, load: val(ids.load), loadLabel: 'Ø 5 Minuten', swap: val(ids.swap),
         disk: x.disk !== undefined ? x.disk : val(ids.disk),
         net: sn ? net2(sn.in, sn.out, sn.unit) : null,
@@ -1189,11 +1189,11 @@ class HaSysinfoCard extends HTMLElement {
       html += block({
         title: panel.name, right: scr !== null ? `Bildschirm <b>${scr}</b>` : esc(panel.host), since: panel.since, online: panel.online,
         cpuId: P.p_cpu, cpu: panel.cpu, memId: P.p_memory, mem: panel.memory,
-        tempId: P.p_temp, temp: panel.temp, tw: 70, tb: 80,
+        temp: panel.temp, tw: 70, tb: 80,
         loadId: P.p_load, load: panel.load, loadLabel: 'Ø 15 Minuten', swap: panel.swap,
         disk: panel.disk,
         net: panel.net ? net2(val(panel.net.rx), val(panel.net.tx), u(panel.net.rx)) : null,
-        extra: [panel.fan !== null ? tile('Lüfter', `${fmtNum(panel.fan)}<em>/min</em>`) : '', panel.swap !== null && panel.load !== null ? tile('Swap', `${fmtNum(panel.swap)}<em>%</em>`, lvl(panel.swap, 50, 80)) : ''],
+        extra: [panel.fan !== null ? tile('Lüfter', `${fmtNum(panel.fan)}<em>/min</em>`) : ''],
       });
     }
     return html;
