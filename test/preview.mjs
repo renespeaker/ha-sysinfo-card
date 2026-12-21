@@ -44,6 +44,7 @@ sm('massenspeicher_belegt', 'disk_use', 41.6, 'GiB');
 sm('massenspeicher_frei', 'disk_free', 187.3, 'GiB');
 sm('massenspeicher_belegt_mnt_data', 'disk_use', 2.1, 'GiB');
 sm('massenspeicher_frei_mnt_data', 'disk_free', 0.4, 'GiB');
+sm('auslagerungsspeicher_nutzung', 'swap_use_percent', 2, '%');
 sm('last_1_min', 'load_1m', 0.42, '');
 sm('last_5_min', 'load_5m', 0.37, '');
 sm('last_15_min', 'load_15m', 0.31, '');

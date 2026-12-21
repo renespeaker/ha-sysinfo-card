@@ -242,6 +242,7 @@ class HaSysinfoCard extends HTMLElement {
       disk: f(s.disk, 'systemmonitor', ['disk_use_percent'], /^sensor\..*disk_usage/, /_$|disk_use_percent$|nutzung$/),
       temperature: f(s.temperature, 'systemmonitor', ['processor_temperature'], /^sensor\..*processor_temperature/),
       load: f(s.load, 'systemmonitor', ['load_5m'], /^sensor\..*load_5m/),
+      swap: f(s.swap, 'systemmonitor', ['swap_use_percent'], /^sensor\..*swap_use_percent/),
       last_boot: boot(),
       database: s.database || null,
       backup_last: f(b.last, 'backup', ['last_successful_automatic_backup'], /^sensor\..*last_successful_automatic_backup$/),
@@ -606,55 +607,71 @@ class HaSysinfoCard extends HTMLElement {
 
   _cardServer(ids, ads, panel, now, val, x = {}) {
     const c = this._config;
-    const cur = (id) => val(id);
+    const S = this._hass.states;
     const hs = (id) => (this._hist && id ? series(this._hist[id], now - 24 * HOUR, now, 48) : []);
-    const cpu = cur(ids.cpu);
-    const mem = cur(ids.memory);
-    const tmp = cur(ids.temperature);
-    const boot = ts(ids.last_boot && this._hass.states[ids.last_boot] && this._hass.states[ids.last_boot].state);
     const met = (id, label, sub, v, unit, max, warn, bad, dig = 0) =>
       id ? `<button class="met" data-more="${esc(id)}"><div><small>${label}</small><b>${sub}</b></div>${spark(hs(id), max, lvl(v, warn, bad))}<div class="val num ${lvl(v, warn, bad)}">${fmtNum(v, dig)}<em> ${unit}</em></div></button>` : '';
-    const mets = met(ids.cpu, 'Prozessor', 'CPU', cpu, '%', 100, 80, 95) + met(ids.memory, 'Arbeitsspeicher', 'RAM', mem, '%', 100, 85, 95) + (ids.temperature ? met(ids.temperature, 'Temperatur', 'Prozessor', tmp, '°C', 100, 75, 85) : met(ids.load, 'Systemlast', 'Ø 5 Minuten', cur(ids.load), '', 4, 2, 4, 2));
-    let html = `<div class="hd"><h2>Server</h2><span class="r">${esc(c.server_name || 'Home Assistant')}${boot ? ` · <b>läuft ${esc(dur(now - boot, false))}</b>` : ''}</span></div>`;
-    html += mets ? `<div>${mets}</div>` : '<div class="empty">Integration „System Monitor“ hinzufügen und Prozessor, Arbeitsspeicher und Temperatur aktivieren.</div>';
-    const disk = x.disk !== undefined ? x.disk : cur(ids.disk);
-    const db = cur(ids.database);
-    const net = x.net;
-    if (disk !== null || db !== null) {
-      const dbUnit = (ids.database && this._hass.states[ids.database].attributes.unit_of_measurement) || 'MB';
-      html += `<div class="hd sp"><h2>Speicher</h2></div><div class="kv num">${
-        disk !== null ? `<div><small>Festplatte</small><b class="${lvl(disk, 75, 90)}">${fmtNum(disk)}<em>% belegt</em></b></div>` : ''
-      }${db !== null ? `<div><small>Datenbank</small><b>${fmtNum(db, db < 10 ? 1 : 0)}<em>${esc(dbUnit)}</em></b></div>` : ''}${
-        net ? `<div><small>Netz ↓ / ↑ ${esc(net.unit)}</small><b>${fmtNum(net.in, net.in < 10 ? 1 : 0)}<em>/</em> ${fmtNum(net.out, net.out < 10 ? 1 : 0)}</b></div>` : boot ? `<div><small>Neustart</small><b>${esc(when(boot, now))}</b></div>` : ''
-      }</div>`;
-    }
+    const tile = (label, value, cls = '') => `<div><small>${label}</small><b class="${cls}">${value}</b></div>`;
+    const net2 = (a, b, unit) => {
+      if (/^(B|kB|KiB)\/s$|^$/.test(unit || '')) {
+        const x1 = fmtRate(a, unit).split(' ');
+        const x2 = fmtRate(b, unit).split(' ');
+        if (x1[1] === x2[1]) return `${x1[0]}<em>/</em> ${x2[0]}<em>${esc(x1[1] || '')}</em>`;
+        return `${esc(x1.join(' '))}<em>/</em> ${esc(x2.join(' '))}`;
+      }
+      return `${fmtNum(a, a < 10 ? 1 : 0)}<em>/</em> ${fmtNum(b, b < 10 ? 1 : 0)}<em>${esc(unit)}</em>`;
+    };
+    /** Server und Wall Panel haben denselben Aufbau: Kopf, drei Kurven (CPU, RAM, Temperatur oder Last), vier Kacheln. */
+    const block = (o, first) => {
+      const third = o.tempId ? met(o.tempId, 'Temperatur', 'Prozessor', o.temp, '°C', 100, o.tw, o.tb) : met(o.loadId, 'Systemlast', o.loadLabel, o.load, '', 4, 2, 4, 2);
+      const mets = met(o.cpuId, 'Prozessor', 'CPU', o.cpu, '%', 100, 80, 95) + met(o.memId, 'Arbeitsspeicher', 'RAM', o.mem, '%', 100, 85, 95) + third;
+      const tiles = [
+        o.disk !== null && o.disk !== undefined ? tile('Festplatte', `${fmtNum(o.disk)}<em>% belegt</em>`, lvl(o.disk, 80, 90)) : '',
+        o.tempId && o.load !== null && o.load !== undefined ? tile('Systemlast', fmtNum(o.load, 2), lvl(o.load, 2, 4)) : o.swap !== null && o.swap !== undefined ? tile('Swap', `${fmtNum(o.swap)}<em>%</em>`, lvl(o.swap, 50, 80)) : '',
+        o.net ? tile('Netz ↓ / ↑', o.net) : '',
+        ...(o.extra || []),
+      ].filter(Boolean);
+      const right = [o.right, o.since ? `läuft <b>${esc(dur(now - o.since, false))}</b>` : ''].filter(Boolean).join(' · ');
+      return `<div class="hd${first ? '' : ' sp'}"><h2>${esc(o.title)}</h2><span class="r">${right}${o.online === undefined ? '' : ` · <span class="pill ${o.online ? 'good' : 'bad'}">${o.online ? 'online' : 'offline'}</span>`}</span></div>
+        ${mets ? `<div>${mets}</div>` : o.empty || ''}
+        ${tiles.length ? `<div class="kv k4 num">${tiles.slice(0, 4).join('')}</div>` : ''}`;
+    };
+    const boot = ts(ids.last_boot && S[ids.last_boot] && S[ids.last_boot].state);
+    const db = val(ids.database);
+    const dbUnit = (ids.database && S[ids.database] && S[ids.database].attributes.unit_of_measurement) || 'MB';
+    const sn = x.net;
+    let html = block(
+      {
+        title: 'Server', right: esc(c.server_name || 'Home Assistant'), since: boot, online: true,
+        cpuId: ids.cpu, cpu: val(ids.cpu), memId: ids.memory, mem: val(ids.memory),
+        tempId: ids.temperature, temp: val(ids.temperature), tw: 75, tb: 85,
+        loadId: ids.load, load: val(ids.load), loadLabel: 'Ø 5 Minuten', swap: val(ids.swap),
+        disk: x.disk !== undefined ? x.disk : val(ids.disk),
+        net: sn ? net2(sn.in, sn.out, sn.unit) : null,
+        extra: [db !== null ? tile('Datenbank', `${fmtNum(db, db < 10 ? 1 : 0)}<em>${esc(dbUnit)}</em>`) : ''],
+        empty: '<div class="empty">Integration „System Monitor“ hinzufügen und Prozessor, Arbeitsspeicher und Temperatur aktivieren.</div>',
+      },
+      true,
+    );
     if (ads.length && !panel) {
       html += `<div class="hd sp"><h2>Add-ons nach Last</h2></div><div class="num">${ads
-        .slice(0, panel ? 1 : 3)
+        .slice(0, 3)
         .map((a) => `<div class="row sm"><div class="n"><b class="l">${esc(a.name)}</b></div><span class="v">CPU ${fmtNum(a.cpu, a.cpu < 10 ? 1 : 0)} %${a.memory !== null && a.memory !== undefined ? ` · RAM ${fmtNum(a.memory, a.memory < 10 ? 1 : 0)} %` : ''}</span></div>`)
         .join('')}</div>`;
     }
     if (panel) {
       const P = panel.ids;
       const scr = panel.screen ? (panel.screen.state === 'on' ? 'an' : panel.screen.state === 'off' ? 'aus' : '–') : null;
-      const rate = (id) => (id && this._hass.states[id] ? fmtRate(num(this._hass.states[id]), (this._hass.states[id].attributes || {}).unit_of_measurement) : '–');
-      const pair = () => {
-        const a = rate(panel.net.rx).split(' ');
-        const b = rate(panel.net.tx).split(' ');
-        return a[1] === b[1] ? `${a[0]}<em>/</em> ${b[0]}<em>${esc(a[1] || '')}</em>` : `${esc(a.join(' '))}<em>/</em> ${esc(b.join(' '))}`;
-      };
-      const pm = met(P.p_cpu, 'Prozessor', 'CPU', panel.cpu, '%', 100, 80, 95) + met(P.p_memory, 'Arbeitsspeicher', 'RAM', panel.memory, '%', 100, 85, 95) + met(P.p_temp, 'Temperatur', 'Prozessor', panel.temp, '°C', 100, 70, 80);
-      const tiles = [
-        panel.load !== null ? `<div><small>Systemlast</small><b class="${lvl(panel.load, 2, 4)}">${fmtNum(panel.load, 2)}</b></div>` : '',
-        panel.fan !== null ? `<div><small>Lüfter</small><b>${fmtNum(panel.fan)}<em>/min</em></b></div>` : '',
-        panel.disk !== null ? `<div><small>Festplatte</small><b class="${lvl(panel.disk, 80, 90)}">${fmtNum(panel.disk)}<em>% belegt</em></b></div>` : '',
-        panel.net ? `<div><small>Netz ↓ / ↑</small><b>${pair()}</b></div>` : '',
-        panel.swap !== null ? `<div><small>Swap</small><b class="${lvl(panel.swap, 50, 80)}">${fmtNum(panel.swap)}<em>%</em></b></div>` : '',
-      ].filter(Boolean);
-      const right = [panel.since ? `läuft <b>${esc(dur(now - panel.since, false))}</b>` : esc(panel.host), scr !== null ? `Bildschirm <b>${scr}</b>` : ''].filter(Boolean).join(' · ');
-      html += `<div class="hd sp"><h2>${esc(panel.name)}</h2><span class="r">${right} · <span class="pill ${panel.online ? 'good' : 'bad'}">${panel.online ? 'online' : 'offline'}</span></span></div>
-        <div>${pm}</div>
-        <div class="kv k4 num">${tiles.slice(0, 4).join('')}</div>`;
+      const u = (id) => (id && S[id] ? (S[id].attributes || {}).unit_of_measurement || '' : '');
+      html += block({
+        title: panel.name, right: scr !== null ? `Bildschirm <b>${scr}</b>` : esc(panel.host), since: panel.since, online: panel.online,
+        cpuId: P.p_cpu, cpu: panel.cpu, memId: P.p_memory, mem: panel.memory,
+        tempId: P.p_temp, temp: panel.temp, tw: 70, tb: 80,
+        loadId: P.p_load, load: panel.load, loadLabel: 'Ø 15 Minuten', swap: panel.swap,
+        disk: panel.disk,
+        net: panel.net ? net2(val(panel.net.rx), val(panel.net.tx), u(panel.net.rx)) : null,
+        extra: [panel.fan !== null ? tile('Lüfter', `${fmtNum(panel.fan)}<em>/min</em>`) : '', panel.swap !== null && panel.load !== null ? tile('Swap', `${fmtNum(panel.swap)}<em>%</em>`, lvl(panel.swap, 50, 80)) : ''],
+      });
     }
     return html;
   }
