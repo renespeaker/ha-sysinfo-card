@@ -1,0 +1,71 @@
+# Teil 1: Themes
+# Ablage: config/themes/wandpanel.yaml
+# Voraussetzung in configuration.yaml (meist schon vorhanden):
+#   frontend:
+#     themes: !include_dir_merge_named themes
+#
+# Jedes Theme hat absichtlich nur einen Modus. Damit schaltet Home Assistant alle Geräte,
+# die im Profil „Vom Server festgelegt“ gewählt haben, auf hell bzw. dunkel,
+# und alle Karten mit "theme: auto" ziehen mit.
+# Die Werte wandpanel-… liest ha-sysinfo-card ab 0.4.0 (Nacht-Stufe).
+
+Wandpanel Tag:
+  modes:
+    light:
+      primary-background-color: "#F2F4F6"
+      card-background-color: "#FFFFFF"
+      primary-text-color: "#16202A"
+      secondary-text-color: "#55626E"
+      divider-color: "#D9DFE5"
+
+Wandpanel Abend:
+  modes:
+    dark:
+      primary-background-color: "#0F1418"
+      card-background-color: "#182028"
+      primary-text-color: "#E8EEF2"
+      secondary-text-color: "#9AA8B4"
+      divider-color: "#26313B"
+
+Wandpanel Nacht:
+  wandpanel-dimmen: "0.45"      # 0 bis 0.9, höher = dunkler
+  wandpanel-wach: "60"          # Sekunden hell nach Tippen oder Klingeln
+  wandpanel-wecker: "binary_sensor.klingel"
+  # wandpanel-benutzer: "Name"  # nur bei diesem HA-Benutzer dimmen; ohne: alle Bildschirme ab 1000 px Breite
+  modes:
+    dark:
+      primary-background-color: "#0F1418"
+      card-background-color: "#182028"
+      primary-text-color: "#E8EEF2"
+      secondary-text-color: "#9AA8B4"
+      divider-color: "#26313B"
+
+---
+# Teil 2: Automation (nicht mit in die Theme-Datei kopieren)
+# Einstellungen → Automationen → Neu → ⋮ → In YAML bearbeiten → einfügen
+alias: Dashboard Tag, Abend, Nacht
+description: Schaltet das Design für alle Karten nach Sonne und Uhrzeit um
+mode: queued
+triggers:
+  - trigger: homeassistant
+    event: start
+  - trigger: numeric_state
+    entity_id: sun.sun
+    attribute: elevation
+    above: -4
+  - trigger: numeric_state
+    entity_id: sun.sun
+    attribute: elevation
+    below: -4
+  - trigger: time
+    at: ["06:00:00", "23:00:00"]
+actions:
+  - variables:
+      stufe: >-
+        {% if now().hour >= 23 or now().hour < 6 %}Wandpanel Nacht
+        {% elif state_attr('sun.sun', 'elevation') | float(0) > -4 %}Wandpanel Tag
+        {% else %}Wandpanel Abend{% endif %}
+  - action: frontend.set_theme
+    data:
+      name: "{{ stufe | trim }}"
+      name_dark: "{{ stufe | trim }}"

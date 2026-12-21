@@ -97,6 +97,19 @@ SELECT ROUND(page_count * page_size / 1024.0 / 1024.0, 1) AS size FROM pragma_pa
 
 Spalte `size`, Einheit `MB`; den Sensor dann unter `system: database:` eintragen.
 
+## Nacht-Stufe fürs ganze Dashboard
+
+Die Datei bringt zusätzlich eine Dimmung für **alle** Ansichten mit, auch für fremde Karten und eingebettete Seiten. Sie ist aus, bis das gerade aktive Home-Assistant-Theme den Wert `wandpanel-dimmen` hat. Antippen macht das Panel wieder hell; dieses erste Tippen schaltet nichts. Umschalten per Automation mit `frontend.set_theme`, Beispiel in [examples/nachtmodus.yaml](examples/nachtmodus.yaml).
+
+| Theme-Wert | Standard | Bedeutung |
+|---|---|---|
+| `wandpanel-dimmen` | – | 0 bis 0.9: wie stark abgedunkelt wird |
+| `wandpanel-wach` | `60` | Sekunden, die das Panel nach Tippen oder Klingeln hell bleibt |
+| `wandpanel-wecker` | – | Entitäten mit Komma getrennt, die das Panel wecken, z. B. die Klingel |
+| `wandpanel-benutzer` | – | Nur bei diesen Benutzernamen dimmen; ohne Angabe auf allen Bildschirmen ab 1000 px Breite |
+
+Das Panel wird dabei dunkler dargestellt, die Hintergrundbeleuchtung des Bildschirms bleibt an.
+
 ## Entwickeln
 
 ```bash
