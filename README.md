@@ -23,7 +23,7 @@ Die Karte hat dasselbe Aussehen wie die anderen Wall-Panel-Karten (`ha-cam-card`
 - **Server:** Prozessor, Arbeitsspeicher und Temperatur mit 24-Stunden-Verlauf (ohne Temperatursensor, etwa in einer VM, stattdessen die Systemlast), Festplatte (auch aus „belegt“ und „frei“ berechnet), Datenbank, Netzwerkdurchsatz der echten Netzwerkkarte, die Add-ons mit der meisten Last und wie lange der Server schon läuft.
 - **Wall Panel:** Temperatur, CPU, RAM, Speicher und Laufzeit des Rechners hinter dem Panel (z. B. Raspberry Pi über Glances), optional ob der Bildschirm an ist.
 - **NAS (Synology):** Volumes mit Füllstand und Status, Laufwerke mit Zustand, SMART, Temperatur, defekten Sektoren und Restlebensdauer, dazu CPU, RAM, Temperatur und Netz. Probleme erscheinen auch in der Kopfzeile. Mit NAS hat die untere Reihe vier Karten.
-- **Batterien:** die leersten zuerst, gelb unter 20 %, rot unter 10 %. Der Ladezustand eines Hausspeichers zählt nicht dazu.
+- **Batterien:** die leersten zuerst, gelb unter 20 %, rot unter 10 %. Ein Hausspeicher (z. B. E3DC) steht als eigene Zeile oben: Ladestand, lädt/entlädt und Notstrom-Zustand (ohne Notstrom-Sensor die Autarkie); nicht erreichbar oder Notstrom aktiv erscheint in der Kopfzeile.
 - **Nicht erreichbar:** Geräte, deren Entitäten alle „nicht verfügbar“ sind, mit Funkart und seit wann; darunter Zigbee-Geräte mit schwachem Signal.
 - **Zuletzt passiert:** Backups, Neustarts, Internet-Abbrüche und Ausfälle der letzten 7 Tage.
 
@@ -81,6 +81,7 @@ Alle Optionen stehen in [examples/wandpanel.yaml](examples/wandpanel.yaml):
 | `backup` | – | `last`, `last_attempted`, `next`, `state` nur bei Bedarf |
 | `panel` | automatisch | `name`, `host`, `screen` (Entität an/aus), `cpu`, `memory`, `temperature`, `disk`, `uptime`; `panel: false` blendet den Block aus |
 | `nas` / `coordinator` | automatisch | `false` blendet NAS-Karte bzw. Koordinator aus |
+| `storage` | automatisch | Hausspeicher: `name`, Entitäten `soc`, `charge`, `discharge`, `power`, `autarky`, `emergency` nur bei Bedarf; `storage: false` blendet ihn aus |
 | `exclude` | – | Liste von Entitäts-IDs oder Gerätenamen, `*` als Platzhalter |
 | `ignore_integrations` | – | Integrationen, deren Geräte nie als „nicht erreichbar“ zählen, z. B. `[icloud, home_connect]` für Handys und Geräte, die sich im Ruhezustand abmelden |
 | `signal_weak` | `40` | Zigbee-Linkqualität (0–255), unter der ein Gerät als „schwaches Signal“ erscheint |

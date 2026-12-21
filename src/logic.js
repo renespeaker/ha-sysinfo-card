@@ -479,3 +479,49 @@ export function groupUpdates(hass, pending, min = 3) {
   }
   return out;
 }
+
+// ---------- Hausspeicher (z. B. E3DC) ----------
+
+/** E3DC-Notstromzustand: 0 nicht unterstützt, 1 aktiv, 2 bereit/inaktiv, 3 nicht verfügbar, 4 Schalter falsch. */
+const EP = { 0: null, 1: ['aktiv', 'w'], 2: ['ok', ''], 3: ['nicht verfügbar', 'w'], 4: ['Schalter falsch', 'b'] };
+
+/** Hausspeicher: Ladestand, Laden/Entladen, Autarkie, Notstrom. Sucht den Ladestand-Sensor und daneben die Geschwister mit gleichem Präfix. */
+export function storage(hass, cfg = {}) {
+  const S = hass.states;
+  const re = /^sensor\.(.*?)(battery_)?(state_of_charge|ladezustand|soc)$/;
+  const socId =
+    cfg.soc ||
+    Object.keys(S)
+      .filter((id) => re.test(id) && (S[id].attributes || {}).unit_of_measurement === '%')
+      .sort((a, b) => (/e3dc/.test(b) ? 1 : 0) - (/e3dc/.test(a) ? 1 : 0))[0];
+  if (!socId || !S[socId]) return null;
+  const pre = socId.replace(re, 'sensor.$1');
+  const pick = (key, ...suf) => {
+    if (cfg[key] !== undefined) return cfg[key] && S[cfg[key]] ? cfg[key] : null;
+    return suf.map((x) => pre + x).find((id) => S[id]) || null;
+  };
+  const ids = {
+    soc: socId,
+    charge: pick('charge', 'battery_charge_power', 'battery_charging_power'),
+    discharge: pick('discharge', 'battery_discharge_power', 'battery_discharging_power'),
+    power: pick('power', 'battery_power'),
+    autarky: pick('autarky', 'autarky', 'autarkie'),
+    emergency: pick('emergency', 'emergency_power_state'),
+  };
+  const v = (id) => (id ? num(S[id]) : null);
+  let w = null;
+  if (ids.charge || ids.discharge) {
+    const c = v(ids.charge) || 0;
+    const d = v(ids.discharge) || 0;
+    w = c > 0 ? c : d > 0 ? -d : 0;
+  } else if (ids.power) w = v(ids.power);
+  const ep = ids.emergency ? EP[Math.round(v(ids.emergency))] : null;
+  return {
+    id: socId,
+    level: v(socId),
+    online: S[socId].state !== 'unavailable',
+    watts: w,
+    autarky: v(ids.autarky),
+    emergency: ep ? { text: ep[0], cls: ep[1] } : null,
+  };
+}
