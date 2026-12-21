@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { updates, batteries, offline, outages, summary, when, dur, matcher, radios, synology, coordinator, diskPercent, network, groupUpdates, storage } from '../src/logic.js';
+import { updates, batteries, offline, outages, summary, when, dur, matcher, radios, synology, coordinator, diskPercent, network, groupUpdates, storage, fmtRate } from '../src/logic.js';
 
 const S = (state, attributes = {}, last_changed = '2026-12-18T10:00:00Z') => ({ state, attributes, last_changed });
 
@@ -124,4 +124,11 @@ test('Hausspeicher', () => {
   states['sensor.e3dc_emergency_power_state'] = st(1);
   assert.equal(storage({ states }).emergency.cls, 'w');
   assert.equal(storage({ states: {} }), null);
+});
+
+test('Datenrate', () => {
+  assert.equal(fmtRate(184000, 'B/s'), '184 kB/s');
+  assert.equal(fmtRate(2400000, 'B/s'), '2,4 MB/s');
+  assert.equal(fmtRate(850, 'B/s'), '850 B/s');
+  assert.equal(fmtRate(null), '–');
 });

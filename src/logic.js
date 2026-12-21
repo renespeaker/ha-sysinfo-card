@@ -525,3 +525,30 @@ export function storage(hass, cfg = {}) {
     emergency: ep ? { text: ep[0], cls: ep[1] } : null,
   };
 }
+
+// ---------- Glances: Netz der echten Schnittstelle ----------
+
+const VIRT_G = /_(lo|docker\d*|veth\w*|br_\w+|virbr\d*)_/;
+
+/** Empfangen/Senden des Panel-Rechners (Glances), ohne lo/docker. Gibt die IDs der aktivsten Schnittstelle zurück. */
+export function glancesNet(hass) {
+  const ents = platformEntities(hass, 'glances');
+  const pick = (tk) => ents.filter((e) => e.tk === tk && !VIRT_G.test(e.id)).sort((a, b) => (num(b.st) || 0) - (num(a.st) || 0))[0];
+  const rx = pick('network_rx');
+  const tx = pick('network_tx');
+  return rx || tx ? { rx: rx && rx.id, tx: tx && tx.id } : null;
+}
+
+/** Datenrate lesbar: Wert und Einheit wie in HA, B/s wird zu kB/s bzw. MB/s. */
+export function fmtRate(v, unit = '') {
+  if (v === null || v === undefined) return '–';
+  let x = Number(v);
+  let u = unit || 'B/s';
+  const steps = { 'B/s': ['kB/s', 'MB/s'], 'kB/s': ['MB/s'], 'KiB/s': ['MiB/s'] };
+  for (const next of steps[u] || []) {
+    if (x < 1000) break;
+    x /= 1000;
+    u = next;
+  }
+  return `${fmtNum(x, x < 10 ? 1 : 0)} ${u}`;
+}
