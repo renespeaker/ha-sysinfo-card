@@ -29,9 +29,11 @@ import {
   load,
   groupUpdates,
   storage,
+  glancesNet,
+  fmtRate,
 } from './logic.js';
 
-const VERSION = '0.3.1';
+const VERSION = '0.3.2';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const HOUR = 3600000;
@@ -256,6 +258,10 @@ class HaSysinfoCard extends HTMLElement {
       p_screen: p ? p.screen || null : null,
       p_disk: p ? f(p.disk, 'glances', ['disk_usage'], /^sensor\..*(disk_use_percent|datentragernutzung)$/, /^sensor\.[^.]*?_(datentragernutzung|disk_usage|disk_use_percent)$/) : null,
       p_uptime: p ? f(p.uptime, 'glances', ['uptime'], /^sensor\..*(uptime|betriebszeit)$/) : null,
+      p_load: p ? f(p.load, 'glances', ['processor_load'], /^sensor\..*(processor_load|prozessorlast|cpu_load)$/) : null,
+      p_swap: p ? f(p.swap, 'glances', ['swap_usage'], /^sensor\..*swap.*(usage|nutzung|percent|prozent)$/) : null,
+      p_fan: p ? f(p.fan, 'glances', ['fan_speed'], null) : null,
+      p_net: p ? glancesNet(h) : null,
     };
   }
 
@@ -339,7 +345,7 @@ class HaSysinfoCard extends HTMLElement {
         return {};
       }
     };
-    const [day, week] = await Promise.all([get([ids.cpu, ids.memory, ids.temperature || ids.load], 24), get([ids.ping], 24 * 7)]);
+    const [day, week] = await Promise.all([get([ids.cpu, ids.memory, ids.temperature || ids.load, ids.p_temp, ids.p_cpu, ids.p_load], 24), get([ids.ping], 24 * 7)]);
     this._hist = { ...day, ...week, _at: now };
     this._queue();
   }
@@ -419,7 +425,7 @@ class HaSysinfoCard extends HTMLElement {
 
     const pc = c.panel === false ? null : c.panel || {};
     const panelIds = [ids.p_cpu, ids.p_memory, ids.p_temp].filter(Boolean);
-    const panel = pc && panelIds.length ? { name: pc.name || 'Wall Panel', host: pc.host || 'Raspberry Pi', online: panelIds.some((id) => st(id) && st(id).state !== 'unavailable'), cpu: val(ids.p_cpu), memory: val(ids.p_memory), temp: val(ids.p_temp), screen: st(ids.p_screen), disk: val(ids.p_disk), since: ts(st(ids.p_uptime) && st(ids.p_uptime).state) } : null;
+    const panel = pc && panelIds.length ? { name: pc.name || 'Wall Panel', host: pc.host || 'Raspberry Pi', online: panelIds.some((id) => st(id) && st(id).state !== 'unavailable'), cpu: val(ids.p_cpu), memory: val(ids.p_memory), temp: val(ids.p_temp), screen: st(ids.p_screen), disk: val(ids.p_disk), since: ts(st(ids.p_uptime) && st(ids.p_uptime).state), load: val(ids.p_load), swap: val(ids.p_swap), fan: val(ids.p_fan), net: ids.p_net, ids } : null;
 
     const warnings = [];
     const dp = ids.disk ? null : diskPercent(h);
@@ -622,23 +628,32 @@ class HaSysinfoCard extends HTMLElement {
         net ? `<div><small>Netz ↓ / ↑ ${esc(net.unit)}</small><b>${fmtNum(net.in, net.in < 10 ? 1 : 0)}<em>/</em> ${fmtNum(net.out, net.out < 10 ? 1 : 0)}</b></div>` : boot ? `<div><small>Neustart</small><b>${esc(when(boot, now))}</b></div>` : ''
       }</div>`;
     }
-    if (ads.length) {
+    if (ads.length && !panel) {
       html += `<div class="hd sp"><h2>Add-ons nach Last</h2></div><div class="num">${ads
-        .slice(0, panel ? 2 : 3)
+        .slice(0, panel ? 1 : 3)
         .map((a) => `<div class="row sm"><div class="n"><b class="l">${esc(a.name)}</b></div><span class="v">CPU ${fmtNum(a.cpu, a.cpu < 10 ? 1 : 0)} %${a.memory !== null && a.memory !== undefined ? ` · RAM ${fmtNum(a.memory, a.memory < 10 ? 1 : 0)} %` : ''}</span></div>`)
         .join('')}</div>`;
     }
     if (panel) {
+      const P = panel.ids;
       const scr = panel.screen ? (panel.screen.state === 'on' ? 'an' : panel.screen.state === 'off' ? 'aus' : '–') : null;
-      html += `<div class="hd sp"><h2>${esc(panel.name)}</h2><span class="r">${esc(panel.host)} · <span class="pill ${panel.online ? 'good' : 'bad'}">${panel.online ? 'online' : 'offline'}</span></span></div>
-        <div class="kv num">
-          <div><small>Temperatur</small><b class="${lvl(panel.temp, 70, 80)}">${fmtNum(panel.temp)}<em>°C</em></b></div>
-          <div><small>CPU</small><b class="${lvl(panel.cpu, 80, 95)}">${fmtNum(panel.cpu)}<em>%</em></b></div>
-          <div><small>RAM</small><b class="${lvl(panel.memory, 85, 95)}">${fmtNum(panel.memory)}<em>%</em></b></div>
-          ${panel.disk !== null ? `<div><small>Speicher</small><b class="${lvl(panel.disk, 80, 90)}">${fmtNum(panel.disk)}<em>% belegt</em></b></div>` : ''}
-          ${panel.since ? `<div><small>Läuft seit</small><b>${esc(dur(now - panel.since, false))}</b></div>` : ''}
-          ${scr !== null ? `<div><small>Bildschirm</small><b>${scr}</b></div>` : `<div><small>Status</small><b class="${panel.online ? 'g' : 'b'}">${panel.online ? 'meldet sich' : 'weg'}</b></div>`}
-        </div>`;
+      const rate = (id) => (id && this._hass.states[id] ? fmtRate(num(this._hass.states[id]), (this._hass.states[id].attributes || {}).unit_of_measurement) : '–');
+      const pair = () => {
+        const a = rate(panel.net.rx).split(' ');
+        const b = rate(panel.net.tx).split(' ');
+        return a[1] === b[1] ? `${a[0]}<em>/</em> ${b[0]}<em>${esc(a[1] || '')}</em>` : `${esc(a.join(' '))}<em>/</em> ${esc(b.join(' '))}`;
+      };
+      const pm = met(P.p_temp, panel.fan !== null ? `Lüfter ${fmtNum(panel.fan)}/min` : 'Prozessor', 'Temperatur', panel.temp, '°C', 100, 70, 80) + met(P.p_cpu, 'Prozessor', 'CPU', panel.cpu, '%', 100, 80, 95) + met(P.p_load, 'Systemlast', 'Ø 15 Minuten', panel.load, '', 4, 2, 4, 2);
+      const tiles = [
+        `<div><small>RAM</small><b class="${lvl(panel.memory, 85, 95)}">${fmtNum(panel.memory)}<em>%</em></b></div>`,
+        panel.swap !== null ? `<div><small>Swap</small><b class="${lvl(panel.swap, 50, 80)}">${fmtNum(panel.swap)}<em>%</em></b></div>` : '',
+        panel.disk !== null ? `<div><small>Speicher</small><b class="${lvl(panel.disk, 80, 90)}">${fmtNum(panel.disk)}<em>%</em></b></div>` : '',
+        panel.net ? `<div><small>Netz ↓ / ↑</small><b>${pair()}</b></div>` : '',
+      ].filter(Boolean);
+      const right = [panel.since ? `läuft <b>${esc(dur(now - panel.since, false))}</b>` : esc(panel.host), scr !== null ? `Bildschirm <b>${scr}</b>` : ''].filter(Boolean).join(' · ');
+      html += `<div class="hd sp"><h2>${esc(panel.name)}</h2><span class="r">${right} · <span class="pill ${panel.online ? 'good' : 'bad'}">${panel.online ? 'online' : 'offline'}</span></span></div>
+        <div>${pm}</div>
+        <div class="kv k4 num">${tiles.join('')}</div>`;
     }
     return html;
   }

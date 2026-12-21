@@ -76,7 +76,7 @@ for (const [name, cpu, mem] of [['Frigate', 6.2, 7.4], ['Zigbee2MQTT', 1.1, 2.2]
 }
 
 // Wall Panel (Glances auf dem Raspberry Pi)
-dev('Wandpanel', 'glances', [['sensor.wandpanel_cpu_auslastung', 23, { unit_of_measurement: '%' }, { translation_key: 'cpu_usage' }], ['sensor.wandpanel_arbeitsspeicherauslastung', 41, { unit_of_measurement: '%' }, { translation_key: 'memory_usage' }], ['sensor.wandpanel_rp1_adc_0_temperatur', 39, { unit_of_measurement: '°C' }, { translation_key: 'temperature' }], ['sensor.wandpanel_cpu_thermal_0_temperatur', 52, { unit_of_measurement: '°C' }, { translation_key: 'temperature' }], ['sensor.wandpanel_datentragernutzung', 38, { unit_of_measurement: '%' }, { translation_key: 'disk_usage' }], ['sensor.wandpanel_mnt_docker_datentragernutzung', 71, { unit_of_measurement: '%' }, { translation_key: 'disk_usage' }], ['sensor.wandpanel_betriebszeit', iso(3 * 24 * H), { device_class: 'timestamp' }, { translation_key: 'uptime' }]]);
+dev('Wandpanel', 'glances', [['sensor.wandpanel_cpu_auslastung', 23, { unit_of_measurement: '%' }, { translation_key: 'cpu_usage' }], ['sensor.wandpanel_arbeitsspeicherauslastung', 41, { unit_of_measurement: '%' }, { translation_key: 'memory_usage' }], ['sensor.wandpanel_rp1_adc_0_temperatur', 39, { unit_of_measurement: '°C' }, { translation_key: 'temperature' }], ['sensor.wandpanel_cpu_thermal_0_temperatur', 52, { unit_of_measurement: '°C' }, { translation_key: 'temperature' }], ['sensor.wandpanel_datentragernutzung', 38, { unit_of_measurement: '%' }, { translation_key: 'disk_usage' }], ['sensor.wandpanel_mnt_docker_datentragernutzung', 71, { unit_of_measurement: '%' }, { translation_key: 'disk_usage' }], ['sensor.wandpanel_betriebszeit', iso(3 * 24 * H), { device_class: 'timestamp' }, { translation_key: 'uptime' }], ['sensor.wandpanel_prozessorlast', 0.62, {}, { translation_key: 'processor_load' }], ['sensor.wandpanel_swap_nutzung', 4, { unit_of_measurement: '%' }, { translation_key: 'swap_usage' }], ['sensor.wandpanel_cpu_fan_lufterdrehzahl', 2850, { unit_of_measurement: 'rpm' }, { translation_key: 'fan_speed' }], ['sensor.wandpanel_eth0_rx', 184000, { unit_of_measurement: 'B/s' }, { translation_key: 'network_rx' }], ['sensor.wandpanel_eth0_tx', 21000, { unit_of_measurement: 'B/s' }, { translation_key: 'network_tx' }], ['sensor.wandpanel_lo_rx', 900000, { unit_of_measurement: 'B/s' }, { translation_key: 'network_rx' }]]);
 ent('binary_sensor.wandpanel_bildschirm', 'on', {}, { platform: 'mqtt' });
 
 // NAS (Synology DSM): Hauptgerät, ein Volume, zwei Laufwerke
@@ -156,6 +156,9 @@ const HIST = {
   'sensor.system_monitor_prozessornutzung': curve(8, 2, { 30: 6, 60: 12, 61: 9 }),
   'sensor.system_monitor_arbeitsspeichernutzung': curve(56, 1.2),
   'sensor.system_monitor_last_5_min': curve(0.35, 0.08, { 60: 0.5, 61: 0.3 }),
+  'sensor.wandpanel_cpu_thermal_0_temperatur': curve(50, 3, { 56: 6, 57: 9, 58: 7 }),
+  'sensor.wandpanel_cpu_auslastung': curve(20, 5, { 57: 25 }),
+  'sensor.wandpanel_prozessorlast': curve(0.55, 0.12, { 57: 0.6 }),
   'binary_sensor.internet': [
     { s: 'on', lu: (NOW - 7 * 24 * H) / 1000 },
     { s: 'off', lu: new Date('2026-12-13T09:15:00+01:00').getTime() / 1000 },

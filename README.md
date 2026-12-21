@@ -21,7 +21,7 @@ Die Karte hat dasselbe Aussehen wie die anderen Wall-Panel-Karten (`ha-cam-card`
 - **Home Assistant in Zahlen:** Version, Integrationen, Entitäten (davon nicht verfügbar), Automationen (aktiv / gesamt) und welche zuletzt ausgelöst hat.
 - **Funknetze:** Anzahl der Zigbee- (ZHA oder Zigbee2MQTT), Matter- und Z-Wave-Geräte und wie viele davon offline sind; dazu ein SMLIGHT-Zigbee-Koordinator (SLZB) mit LAN-Verbindung, Modus, Chiptemperatur und Firmware-Update.
 - **Server:** Prozessor, Arbeitsspeicher und Temperatur mit 24-Stunden-Verlauf (ohne Temperatursensor, etwa in einer VM, stattdessen die Systemlast), Festplatte (auch aus „belegt“ und „frei“ berechnet), Datenbank, Netzwerkdurchsatz der echten Netzwerkkarte, die Add-ons mit der meisten Last und wie lange der Server schon läuft.
-- **Wall Panel:** Temperatur, CPU, RAM, Speicher und Laufzeit des Rechners hinter dem Panel (z. B. Raspberry Pi über Glances), optional ob der Bildschirm an ist.
+- **Wall Panel:** Rechner hinter dem Panel (z. B. Raspberry Pi über Glances): Temperatur, CPU und Systemlast mit 24-Stunden-Verlauf, Lüfterdrehzahl, RAM, Swap, Speicher, Netz (empfangen/senden), Laufzeit und optional ob der Bildschirm an ist. Ist das Panel eingerichtet, entfällt der Block „Add-ons nach Last“.
 - **NAS (Synology):** Volumes mit Füllstand und Status, Laufwerke mit Zustand, SMART, Temperatur, defekten Sektoren und Restlebensdauer, dazu CPU, RAM, Temperatur und Netz. Probleme erscheinen auch in der Kopfzeile. Mit NAS hat die untere Reihe vier Karten.
 - **Batterien:** die leersten zuerst, gelb unter 20 %, rot unter 10 %. Ein Hausspeicher (z. B. E3DC) steht als eigene Zeile oben: Ladestand, lädt/entlädt und Notstrom-Zustand (ohne Notstrom-Sensor die Autarkie); nicht erreichbar oder Notstrom aktiv erscheint in der Kopfzeile.
 - **Nicht erreichbar:** Geräte, deren Entitäten alle „nicht verfügbar“ sind, mit Funkart und seit wann; darunter Zigbee-Geräte mit schwachem Signal.
@@ -79,7 +79,7 @@ Alle Optionen stehen in [examples/wandpanel.yaml](examples/wandpanel.yaml):
 | `internet` | – | `name`, `plan_down`, `plan_up`; Entitäten `ping`, `download`, `upload`, `latency` nur, wenn sie nicht gefunden werden |
 | `system` | – | `database` (eigener Sensor für die Datenbankgröße); `cpu`, `memory`, `disk`, `temperature`, `load`, `last_boot` nur bei Bedarf |
 | `backup` | – | `last`, `last_attempted`, `next`, `state` nur bei Bedarf |
-| `panel` | automatisch | `name`, `host`, `screen` (Entität an/aus), `cpu`, `memory`, `temperature`, `disk`, `uptime`; `panel: false` blendet den Block aus |
+| `panel` | automatisch | `name`, `host`, `screen` (Entität an/aus), `cpu`, `memory`, `temperature`, `disk`, `uptime`, `load`, `swap`, `fan`; `panel: false` blendet den Block aus |
 | `nas` / `coordinator` | automatisch | `false` blendet NAS-Karte bzw. Koordinator aus |
 | `storage` | automatisch | Hausspeicher: `name`, Entitäten `soc`, `charge`, `discharge`, `power`, `autarky`, `emergency` nur bei Bedarf; `storage: false` blendet ihn aus |
 | `exclude` | – | Liste von Entitäts-IDs oder Gerätenamen, `*` als Platzhalter |
