@@ -647,7 +647,7 @@ class HaSysinfoCard extends HTMLElement {
       const tiles = [
         panel.load !== null ? `<div><small>Systemlast</small><b class="${lvl(panel.load, 2, 4)}">${fmtNum(panel.load, 2)}</b></div>` : '',
         panel.fan !== null ? `<div><small>Lüfter</small><b>${fmtNum(panel.fan)}<em>/min</em></b></div>` : '',
-        panel.disk !== null ? `<div><small>Speicher</small><b class="${lvl(panel.disk, 80, 90)}">${fmtNum(panel.disk)}<em>%</em></b></div>` : '',
+        panel.disk !== null ? `<div><small>Festplatte</small><b class="${lvl(panel.disk, 80, 90)}">${fmtNum(panel.disk)}<em>% belegt</em></b></div>` : '',
         panel.net ? `<div><small>Netz ↓ / ↑</small><b>${pair()}</b></div>` : '',
         panel.swap !== null ? `<div><small>Swap</small><b class="${lvl(panel.swap, 50, 80)}">${fmtNum(panel.swap)}<em>%</em></b></div>` : '',
       ].filter(Boolean);
