@@ -28,9 +28,10 @@ import {
   network,
   load,
   groupUpdates,
+  storage,
 } from './logic.js';
 
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const HOUR = 3600000;
@@ -428,6 +429,9 @@ class HaSysinfoCard extends HTMLElement {
     const nas = c.nas === false ? null : synology(h);
     if (coord && !coord.online) warnings.push(`${coord.name} nicht erreichbar`);
     if (nas) for (const w of this._nasWarnings(nas)) warnings.push(w);
+    const sto = c.storage === false ? null : storage(h, c.storage || {});
+    if (sto && !sto.online) warnings.push(`${(c.storage && c.storage.name) || 'Hausspeicher'} nicht erreichbar`);
+    else if (sto && sto.emergency && sto.emergency.cls) warnings.push(`Notstrom ${sto.emergency.text}`);
     if (disk !== null && disk >= 85) warnings.push(`Festplatte ${fmtNum(disk)} % voll`);
     const temp = val(ids.temperature);
     if (temp !== null && temp >= 80) warnings.push(`Server ${fmtNum(temp)} °C heiß`);
@@ -452,7 +456,7 @@ class HaSysinfoCard extends HTMLElement {
     e.c[0].innerHTML = this._cardUpdates({ ...upd, pending: groupUpdates(h, upd.pending) }, rep, broken);
     e.c[1].innerHTML = this._cardBackupNet(backup, internet, rad, off, ids, now, coord) + this._blockHA(h, now);
     e.c[2].innerHTML = this._cardServer(ids, ads, panel, now, val, { disk, dp, net });
-    e.c[3].innerHTML = this._cardBatteries(bats);
+    e.c[3].innerHTML = this._cardBatteries(bats, sto);
     e.c[4].innerHTML = this._cardOffline(off, now, weak);
     e.c[5].innerHTML = this._cardEvents({ bLast, bTry, backup, boot, drops, off, now });
     e.bottom.classList.toggle('four', !!nas);
@@ -639,14 +643,20 @@ class HaSysinfoCard extends HTMLElement {
     return html;
   }
 
-  _cardBatteries(bats) {
+  _cardBatteries(bats, sto) {
     const c = this._config;
     const low = bats.filter((b) => b.level < c.battery_low);
-    const show = bats.slice(0, Math.max(4, Math.min(low.length, 6)));
+    const show = bats.slice(0, Math.max(sto ? 3 : 4, Math.min(low.length, sto ? 5 : 6)));
+    let srow = '';
+    if (sto) {
+      const kw = sto.watts === null ? '' : Math.abs(sto.watts) < 20 ? 'ruht' : `${sto.watts > 0 ? 'lädt' : 'entlädt'} ${Math.abs(sto.watts) >= 1000 ? `${fmtNum(Math.abs(sto.watts) / 1000, 1)} kW` : `${fmtNum(Math.abs(sto.watts))} W`}`;
+      const sub = sto.online ? [kw, sto.emergency ? `Notstrom ${sto.emergency.text}` : sto.autarky !== null ? `Autarkie ${fmtNum(sto.autarky)} %` : ''].filter(Boolean).join(' · ') : 'nicht erreichbar';
+      srow = `<button class="bat" style="grid-template-columns:1fr 56px 46px" data-more="${esc(sto.id)}"><div class="n"><b>${esc((c.storage && c.storage.name) || 'Hausspeicher')}</b><small class="${!sto.online ? 'b' : sto.emergency && sto.emergency.cls ? sto.emergency.cls : ''}">${esc(sub)}</small></div><div class="bar"><i style="width:${Math.max(3, sto.level || 0)}%"></i></div><div class="p">${sto.online ? `${fmtNum(sto.level)} %` : '–'}</div></button>`;
+    }
     const rest = bats.length - show.length;
     const cls = (l) => (l < c.battery_critical ? 'b' : l < c.battery_low ? 'w' : '');
     return `<div class="hd"><h2>Batterien</h2><span class="r num"><b>${low.length}</b> unter ${c.battery_low} % · ${bats.length} Geräte</span></div>
-      <div class="num">${
+      <div class="num">${srow}${
         show
           .map((b) => `<button class="bat" data-more="${esc(b.id)}"><div class="n"><b>${esc(b.name)}</b>${b.type || b.low ? `<small>${esc(b.low ? 'meldet „schwach“' : b.type)}</small>` : ''}</div><div class="bar"><i class="${cls(b.level)}" style="width:${Math.max(3, b.level)}%"></i></div><div class="p ${cls(b.level)}">${b.low ? 'leer' : `${b.level} %`}</div></button>`)
           .join('') || '<div class="empty">Keine Geräte mit Batterie gefunden.</div>'

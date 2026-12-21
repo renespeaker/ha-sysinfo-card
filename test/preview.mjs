@@ -134,7 +134,12 @@ for (let i = 0; i < 9; i++) dev(`Matter-Steckdose ${i + 1}`, 'matter', [[`switch
 dev('Kamera Garage', 'reolink', [['camera.garage', 'unavailable', {}, {}, 14 * 60000], ['binary_sensor.garage_bewegung', 'unavailable', {}, {}, 14 * 60000]]);
 for (let i = 0; i < 90; i++) dev(`Gerät ${i + 1}`, 'demo', [[`light.geraet_${i + 1}`, 'off']]);
 
-ent('sensor.hausspeicher_state_of_charge', 68, { device_class: 'battery', unit_of_measurement: '%', friendly_name: 'Hausspeicher State of Charge' }, { platform: 'e3dc' });
+// Hausspeicher (Werte erfunden)
+ent('sensor.e3dc_battery_state_of_charge', 68, { device_class: 'battery', unit_of_measurement: '%', friendly_name: 'E3DC Battery State of Charge' }, { platform: 'e3dc' });
+ent('sensor.e3dc_battery_charge_power', 1240, { unit_of_measurement: 'W' }, { platform: 'e3dc' });
+ent('sensor.e3dc_battery_discharge_power', 0, { unit_of_measurement: 'W' }, { platform: 'e3dc' });
+ent('sensor.e3dc_autarky', 87, { unit_of_measurement: '%' }, { platform: 'e3dc' });
+ent('sensor.e3dc_emergency_power_state', 2, {}, { platform: 'e3dc' });
 ent('sensor.steckdose_werkstatt_linkquality', 18, { unit_of_measurement: 'lqi', friendly_name: 'Steckdose Werkstatt Linkquality' }, { platform: 'mqtt' });
 for (let i = 0; i < 42; i++) ent(`automation.regel_${i}`, i < 39 ? 'on' : 'off', { friendly_name: `Regel ${i}`, last_triggered: iso((i + 1) * 47 * 60000) }, { platform: 'automation' });
 states['automation.regel_0'].attributes.friendly_name = 'Licht Flur bei Bewegung';

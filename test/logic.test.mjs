@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { updates, batteries, offline, outages, summary, when, dur, matcher, radios, synology, coordinator, diskPercent, network, groupUpdates } from '../src/logic.js';
+import { updates, batteries, offline, outages, summary, when, dur, matcher, radios, synology, coordinator, diskPercent, network, groupUpdates, storage } from '../src/logic.js';
 
 const S = (state, attributes = {}, last_changed = '2026-12-18T10:00:00Z') => ({ state, attributes, last_changed });
 
@@ -111,4 +111,17 @@ test('NAS, Koordinator, Festplatte, Netz, Bündeln', () => {
   const g = groupUpdates(hass, [{ id: 'update.p0', title: 'A' }, { id: 'update.p1', title: 'B' }, { id: 'update.p2', title: 'C' }, { id: 'update.core', title: 'Core' }]);
   assert.equal(g.length, 2);
   assert.equal(g[0].count, 3);
+});
+
+test('Hausspeicher', () => {
+  const st = (v, u) => ({ state: String(v), attributes: u ? { unit_of_measurement: u } : {} });
+  const states = { 'sensor.e3dc_battery_state_of_charge': st(93, '%'), 'sensor.e3dc_battery_charge_power': st(369, 'W'), 'sensor.e3dc_battery_discharge_power': st(0, 'W'), 'sensor.e3dc_autarky': st(98, '%'), 'sensor.e3dc_emergency_power_state': st(2) };
+  const s = storage({ states });
+  assert.equal(s.level, 93);
+  assert.equal(s.watts, 369);
+  assert.equal(s.autarky, 98);
+  assert.equal(s.emergency.text, 'ok');
+  states['sensor.e3dc_emergency_power_state'] = st(1);
+  assert.equal(storage({ states }).emergency.cls, 'w');
+  assert.equal(storage({ states: {} }), null);
 });

@@ -482,8 +482,54 @@ function groupUpdates(hass, pending, min = 3) {
   return out;
 }
 
+// ---------- Hausspeicher (z. B. E3DC) ----------
 
-const VERSION = '0.3.0';
+/** E3DC-Notstromzustand: 0 nicht unterstützt, 1 aktiv, 2 bereit/inaktiv, 3 nicht verfügbar, 4 Schalter falsch. */
+const EP = { 0: null, 1: ['aktiv', 'w'], 2: ['ok', ''], 3: ['nicht verfügbar', 'w'], 4: ['Schalter falsch', 'b'] };
+
+/** Hausspeicher: Ladestand, Laden/Entladen, Autarkie, Notstrom. Sucht den Ladestand-Sensor und daneben die Geschwister mit gleichem Präfix. */
+function storage(hass, cfg = {}) {
+  const S = hass.states;
+  const re = /^sensor\.(.*?)(battery_)?(state_of_charge|ladezustand|soc)$/;
+  const socId =
+    cfg.soc ||
+    Object.keys(S)
+      .filter((id) => re.test(id) && (S[id].attributes || {}).unit_of_measurement === '%')
+      .sort((a, b) => (/e3dc/.test(b) ? 1 : 0) - (/e3dc/.test(a) ? 1 : 0))[0];
+  if (!socId || !S[socId]) return null;
+  const pre = socId.replace(re, 'sensor.$1');
+  const pick = (key, ...suf) => {
+    if (cfg[key] !== undefined) return cfg[key] && S[cfg[key]] ? cfg[key] : null;
+    return suf.map((x) => pre + x).find((id) => S[id]) || null;
+  };
+  const ids = {
+    soc: socId,
+    charge: pick('charge', 'battery_charge_power', 'battery_charging_power'),
+    discharge: pick('discharge', 'battery_discharge_power', 'battery_discharging_power'),
+    power: pick('power', 'battery_power'),
+    autarky: pick('autarky', 'autarky', 'autarkie'),
+    emergency: pick('emergency', 'emergency_power_state'),
+  };
+  const v = (id) => (id ? num(S[id]) : null);
+  let w = null;
+  if (ids.charge || ids.discharge) {
+    const c = v(ids.charge) || 0;
+    const d = v(ids.discharge) || 0;
+    w = c > 0 ? c : d > 0 ? -d : 0;
+  } else if (ids.power) w = v(ids.power);
+  const ep = ids.emergency ? EP[Math.round(v(ids.emergency))] : null;
+  return {
+    id: socId,
+    level: v(socId),
+    online: S[socId].state !== 'unavailable',
+    watts: w,
+    autarky: v(ids.autarky),
+    emergency: ep ? { text: ep[0], cls: ep[1] } : null,
+  };
+}
+
+
+const VERSION = '0.3.1';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const HOUR = 3600000;
@@ -881,6 +927,9 @@ class HaSysinfoCard extends HTMLElement {
     const nas = c.nas === false ? null : synology(h);
     if (coord && !coord.online) warnings.push(`${coord.name} nicht erreichbar`);
     if (nas) for (const w of this._nasWarnings(nas)) warnings.push(w);
+    const sto = c.storage === false ? null : storage(h, c.storage || {});
+    if (sto && !sto.online) warnings.push(`${(c.storage && c.storage.name) || 'Hausspeicher'} nicht erreichbar`);
+    else if (sto && sto.emergency && sto.emergency.cls) warnings.push(`Notstrom ${sto.emergency.text}`);
     if (disk !== null && disk >= 85) warnings.push(`Festplatte ${fmtNum(disk)} % voll`);
     const temp = val(ids.temperature);
     if (temp !== null && temp >= 80) warnings.push(`Server ${fmtNum(temp)} °C heiß`);
@@ -905,7 +954,7 @@ class HaSysinfoCard extends HTMLElement {
     e.c[0].innerHTML = this._cardUpdates({ ...upd, pending: groupUpdates(h, upd.pending) }, rep, broken);
     e.c[1].innerHTML = this._cardBackupNet(backup, internet, rad, off, ids, now, coord) + this._blockHA(h, now);
     e.c[2].innerHTML = this._cardServer(ids, ads, panel, now, val, { disk, dp, net });
-    e.c[3].innerHTML = this._cardBatteries(bats);
+    e.c[3].innerHTML = this._cardBatteries(bats, sto);
     e.c[4].innerHTML = this._cardOffline(off, now, weak);
     e.c[5].innerHTML = this._cardEvents({ bLast, bTry, backup, boot, drops, off, now });
     e.bottom.classList.toggle('four', !!nas);
@@ -1092,14 +1141,20 @@ class HaSysinfoCard extends HTMLElement {
     return html;
   }
 
-  _cardBatteries(bats) {
+  _cardBatteries(bats, sto) {
     const c = this._config;
     const low = bats.filter((b) => b.level < c.battery_low);
-    const show = bats.slice(0, Math.max(4, Math.min(low.length, 6)));
+    const show = bats.slice(0, Math.max(sto ? 3 : 4, Math.min(low.length, sto ? 5 : 6)));
+    let srow = '';
+    if (sto) {
+      const kw = sto.watts === null ? '' : Math.abs(sto.watts) < 20 ? 'ruht' : `${sto.watts > 0 ? 'lädt' : 'entlädt'} ${Math.abs(sto.watts) >= 1000 ? `${fmtNum(Math.abs(sto.watts) / 1000, 1)} kW` : `${fmtNum(Math.abs(sto.watts))} W`}`;
+      const sub = sto.online ? [kw, sto.emergency ? `Notstrom ${sto.emergency.text}` : sto.autarky !== null ? `Autarkie ${fmtNum(sto.autarky)} %` : ''].filter(Boolean).join(' · ') : 'nicht erreichbar';
+      srow = `<button class="bat" style="grid-template-columns:1fr 56px 46px" data-more="${esc(sto.id)}"><div class="n"><b>${esc((c.storage && c.storage.name) || 'Hausspeicher')}</b><small class="${!sto.online ? 'b' : sto.emergency && sto.emergency.cls ? sto.emergency.cls : ''}">${esc(sub)}</small></div><div class="bar"><i style="width:${Math.max(3, sto.level || 0)}%"></i></div><div class="p">${sto.online ? `${fmtNum(sto.level)} %` : '–'}</div></button>`;
+    }
     const rest = bats.length - show.length;
     const cls = (l) => (l < c.battery_critical ? 'b' : l < c.battery_low ? 'w' : '');
     return `<div class="hd"><h2>Batterien</h2><span class="r num"><b>${low.length}</b> unter ${c.battery_low} % · ${bats.length} Geräte</span></div>
-      <div class="num">${
+      <div class="num">${srow}${
         show
           .map((b) => `<button class="bat" data-more="${esc(b.id)}"><div class="n"><b>${esc(b.name)}</b>${b.type || b.low ? `<small>${esc(b.low ? 'meldet „schwach“' : b.type)}</small>` : ''}</div><div class="bar"><i class="${cls(b.level)}" style="width:${Math.max(3, b.level)}%"></i></div><div class="p ${cls(b.level)}">${b.low ? 'leer' : `${b.level} %`}</div></button>`)
           .join('') || '<div class="empty">Keine Geräte mit Batterie gefunden.</div>'
