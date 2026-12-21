@@ -345,7 +345,7 @@ class HaSysinfoCard extends HTMLElement {
         return {};
       }
     };
-    const [day, week] = await Promise.all([get([ids.cpu, ids.memory, ids.temperature || ids.load, ids.p_temp, ids.p_cpu, ids.p_load], 24), get([ids.ping], 24 * 7)]);
+    const [day, week] = await Promise.all([get([ids.cpu, ids.memory, ids.temperature || ids.load, ids.p_temp, ids.p_cpu, ids.p_memory], 24), get([ids.ping], 24 * 7)]);
     this._hist = { ...day, ...week, _at: now };
     this._queue();
   }
@@ -643,17 +643,18 @@ class HaSysinfoCard extends HTMLElement {
         const b = rate(panel.net.tx).split(' ');
         return a[1] === b[1] ? `${a[0]}<em>/</em> ${b[0]}<em>${esc(a[1] || '')}</em>` : `${esc(a.join(' '))}<em>/</em> ${esc(b.join(' '))}`;
       };
-      const pm = met(P.p_temp, panel.fan !== null ? `Lüfter ${fmtNum(panel.fan)}/min` : 'Prozessor', 'Temperatur', panel.temp, '°C', 100, 70, 80) + met(P.p_cpu, 'Prozessor', 'CPU', panel.cpu, '%', 100, 80, 95) + met(P.p_load, 'Systemlast', 'Ø 15 Minuten', panel.load, '', 4, 2, 4, 2);
+      const pm = met(P.p_cpu, 'Prozessor', 'CPU', panel.cpu, '%', 100, 80, 95) + met(P.p_memory, 'Arbeitsspeicher', 'RAM', panel.memory, '%', 100, 85, 95) + met(P.p_temp, 'Temperatur', 'Prozessor', panel.temp, '°C', 100, 70, 80);
       const tiles = [
-        `<div><small>RAM</small><b class="${lvl(panel.memory, 85, 95)}">${fmtNum(panel.memory)}<em>%</em></b></div>`,
-        panel.swap !== null ? `<div><small>Swap</small><b class="${lvl(panel.swap, 50, 80)}">${fmtNum(panel.swap)}<em>%</em></b></div>` : '',
+        panel.load !== null ? `<div><small>Systemlast</small><b class="${lvl(panel.load, 2, 4)}">${fmtNum(panel.load, 2)}</b></div>` : '',
+        panel.fan !== null ? `<div><small>Lüfter</small><b>${fmtNum(panel.fan)}<em>/min</em></b></div>` : '',
         panel.disk !== null ? `<div><small>Speicher</small><b class="${lvl(panel.disk, 80, 90)}">${fmtNum(panel.disk)}<em>%</em></b></div>` : '',
         panel.net ? `<div><small>Netz ↓ / ↑</small><b>${pair()}</b></div>` : '',
+        panel.swap !== null ? `<div><small>Swap</small><b class="${lvl(panel.swap, 50, 80)}">${fmtNum(panel.swap)}<em>%</em></b></div>` : '',
       ].filter(Boolean);
       const right = [panel.since ? `läuft <b>${esc(dur(now - panel.since, false))}</b>` : esc(panel.host), scr !== null ? `Bildschirm <b>${scr}</b>` : ''].filter(Boolean).join(' · ');
       html += `<div class="hd sp"><h2>${esc(panel.name)}</h2><span class="r">${right} · <span class="pill ${panel.online ? 'good' : 'bad'}">${panel.online ? 'online' : 'offline'}</span></span></div>
         <div>${pm}</div>
-        <div class="kv k4 num">${tiles.join('')}</div>`;
+        <div class="kv k4 num">${tiles.slice(0, 4).join('')}</div>`;
     }
     return html;
   }

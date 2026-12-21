@@ -158,7 +158,7 @@ const HIST = {
   'sensor.system_monitor_last_5_min': curve(0.35, 0.08, { 60: 0.5, 61: 0.3 }),
   'sensor.wandpanel_cpu_thermal_0_temperatur': curve(50, 3, { 56: 6, 57: 9, 58: 7 }),
   'sensor.wandpanel_cpu_auslastung': curve(20, 5, { 57: 25 }),
-  'sensor.wandpanel_prozessorlast': curve(0.55, 0.12, { 57: 0.6 }),
+  'sensor.wandpanel_arbeitsspeicherauslastung': curve(40, 1.5),
   'binary_sensor.internet': [
     { s: 'on', lu: (NOW - 7 * 24 * H) / 1000 },
     { s: 'off', lu: new Date('2026-12-13T09:15:00+01:00').getTime() / 1000 },
