@@ -28,6 +28,12 @@ export function dimWoken(ids, before, states) {
   });
 }
 
+/** Kennung des aktiven Designs; ändert sich, wenn Home Assistant hell/dunkel oder das Theme wechselt. */
+export function themeKey(hass) {
+  const t = hass && hass.themes;
+  return t ? `${t.theme || t.default_theme}|${Boolean(t.darkMode)}` : null;
+}
+
 export function startDim(win) {
   if (win.__wandpanelDim) return;
   win.__wandpanelDim = true;
@@ -37,6 +43,7 @@ export function startDim(win) {
   let before = {};
   let awakeUntil = 0;
   let release = 0;
+  let look = null;
 
   const paint = () => {
     const on = Boolean(cfg) && Date.now() >= awakeUntil;
@@ -56,6 +63,12 @@ export function startDim(win) {
   const tick = () => {
     const ha = doc.querySelector('home-assistant');
     const hass = ha && ha.hass;
+    // Zusätze wie Sidebar Organizer merken sich die Farben der Seitenleiste und lesen sie nur bei
+    // "settheme" neu. Beim Umschalten per Automation fehlt dieses Ereignis, deshalb hier nachreichen.
+    // Nur am window: Home Assistant selbst hört es dort nicht und speichert deshalb nichts.
+    const now = themeKey(hass);
+    if (look && now && now !== look) win.dispatchEvent(new win.CustomEvent('settheme', { detail: {} }));
+    look = now || look;
     cfg = dimConfig(hass, win.innerWidth);
     if (cfg) {
       if (dimWoken(cfg.wake, before, hass.states)) awakeUntil = Date.now() + cfg.awake;

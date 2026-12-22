@@ -108,7 +108,9 @@ Die Datei bringt zusätzlich eine Dimmung für **alle** Ansichten mit, auch für
 | `wandpanel-wecker` | – | Entitäten mit Komma getrennt, die das Panel wecken, z. B. die Klingel |
 | `wandpanel-benutzer` | – | Nur bei diesen Benutzernamen dimmen; ohne Angabe auf allen Bildschirmen ab 1000 px Breite |
 
-Das Panel wird dabei dunkler dargestellt, die Hintergrundbeleuchtung des Bildschirms bleibt an.
+Beim Umschalten sorgt die Datei auch dafür, dass Zusätze wie *Sidebar Organizer* die Farben der Seitenleiste neu einlesen. Ohne das bliebe die Leiste bis zum Neuladen in der alten Farbe.
+
+Das Panel wird nachts dunkler dargestellt, die Hintergrundbeleuchtung des Bildschirms bleibt an.
 
 ## Entwickeln
 

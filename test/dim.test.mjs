@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dimConfig, dimWoken } from '../src/dim.js';
+import { dimConfig, dimWoken, themeKey } from '../src/dim.js';
 
 const hass = (extra = {}, user = 'Panel') => ({ user: { name: user }, states: {}, themes: { theme: 'Nacht', themes: { Nacht: { 'wandpanel-dimmen': '0.45', ...extra }, Tag: {} } } });
 
@@ -27,4 +27,12 @@ test('Wecker: Klingeln weckt, Neustart und Ausschalten nicht', () => {
   assert.equal(dimWoken(['k'], { k: 'on' }, s('off')), false);
   assert.equal(dimWoken(['k'], { k: 'unavailable' }, s('on')), false);
   assert.equal(dimWoken(['k'], {}, s('on')), false);
+});
+
+test('Design-Kennung: ändert sich bei anderem Theme und bei hell/dunkel', () => {
+  const k = (theme, darkMode) => themeKey({ themes: { theme, darkMode } });
+  assert.equal(k('A', true), k('A', true));
+  assert.notEqual(k('A', true), k('B', true));
+  assert.notEqual(k('A', true), k('A', false));
+  assert.equal(themeKey(undefined), null);
 });

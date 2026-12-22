@@ -33,7 +33,7 @@ import {
   fmtRate,
 } from './logic.js';
 
-const VERSION = '0.4.0';
+const VERSION = '0.4.1';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const HOUR = 3600000;
