@@ -23,6 +23,7 @@ Die Karte hat dasselbe Aussehen wie die anderen Wall-Panel-Karten (`ha-cam-card`
 - **Server:** Prozessor, Arbeitsspeicher und Temperatur mit 24-Stunden-Verlauf (ohne Temperatursensor, etwa in einer VM, stattdessen die Systemlast), Festplatte (auch aus „belegt“ und „frei“ berechnet), Datenbank, Netzwerkdurchsatz der echten Netzwerkkarte, die Add-ons mit der meisten Last und wie lange der Server schon läuft.
 - **Wall Panel:** Rechner hinter dem Panel (z. B. Raspberry Pi über Glances): CPU, RAM und Systemlast mit 24-Stunden-Verlauf, darunter Festplatte, Temperatur, Netz und Lüfterdrehzahl, genau wie der Server-Block, Laufzeit und optional ob der Bildschirm an ist. Ist das Panel eingerichtet, entfällt der Block „Add-ons nach Last“.
 - **NAS (Synology):** Volumes mit Füllstand und Status, Laufwerke mit Zustand, SMART, Temperatur, defekten Sektoren und Restlebensdauer, dazu CPU, RAM, Temperatur und Netz. Probleme erscheinen auch in der Kopfzeile. Mit NAS hat die untere Reihe vier Karten.
+- **Browser-Knöpfe:** „Neu laden“ lädt die Seite neu, „Cache leeren“ entfernt vorher Service Worker und Zwischenspeicher von Home Assistant (die Anmeldung bleibt). Beides wirkt nur auf dem Gerät, auf dem man tippt, also gedacht für das Panel selbst. Den kompletten Browser-Cache darf eine Webseite nicht löschen.
 - **Batterien:** die leersten zuerst, gelb unter 20 %, rot unter 10 %. Ein Hausspeicher (z. B. E3DC) steht als eigene Zeile oben: Ladestand, lädt/entlädt und Notstrom-Zustand (ohne Notstrom-Sensor die Autarkie); nicht erreichbar oder Notstrom aktiv erscheint in der Kopfzeile.
 - **Nicht erreichbar:** Geräte, deren Entitäten alle „nicht verfügbar“ sind, mit Funkart und seit wann; darunter Zigbee-Geräte mit schwachem Signal.
 - **Zuletzt passiert:** Backups, Neustarts, Internet-Abbrüche und Ausfälle der letzten 7 Tage.
@@ -80,6 +81,7 @@ Alle Optionen stehen in [examples/wandpanel.yaml](examples/wandpanel.yaml):
 | `system` | – | `database` (eigener Sensor für die Datenbankgröße); `cpu`, `memory`, `disk`, `temperature`, `load`, `last_boot` nur bei Bedarf |
 | `backup` | – | `last`, `last_attempted`, `next`, `state` nur bei Bedarf |
 | `panel` | automatisch | `name`, `host`, `screen` (Entität an/aus), `cpu`, `memory`, `temperature`, `disk`, `uptime`, `load`, `swap`, `fan`; `panel: false` blendet den Block aus |
+| `browser_buttons` | mit Panel an | Knöpfe „Neu laden“ und „Cache leeren“ unter dem Wall Panel; wirken auf den Browser, in dem man tippt. `false` blendet sie aus, `true` zeigt sie auch ohne Panel |
 | `nas` / `coordinator` | automatisch | `false` blendet NAS-Karte bzw. Koordinator aus |
 | `storage` | automatisch | Hausspeicher: `name`, Entitäten `soc`, `charge`, `discharge`, `power`, `autarky`, `emergency` nur bei Bedarf; `storage: false` blendet ihn aus |
 | `exclude` | – | Liste von Entitäts-IDs oder Gerätenamen, `*` als Platzhalter |

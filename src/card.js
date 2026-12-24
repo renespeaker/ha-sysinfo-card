@@ -33,7 +33,7 @@ import {
   fmtRate,
 } from './logic.js';
 
-const VERSION = '0.4.0';
+const VERSION = '0.4.1';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const HOUR = 3600000;
@@ -50,6 +50,8 @@ const I = {
   radio: 'M4 13h16a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1zm1 5h2v-2H5zm4 0h2v-2H9zm2-8.5V12h2V9.5zM12 4a8 8 0 0 0-5.7 2.3l1.4 1.4A6 6 0 0 1 12 6a6 6 0 0 1 4.3 1.7l1.4-1.4A8 8 0 0 0 12 4z',
   globe: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.9 6h-3a15 15 0 0 0-1.3-3.9A8 8 0 0 1 18.9 8zM12 4c.8 1.2 1.5 2.5 1.9 4h-3.8c.4-1.5 1.1-2.8 1.9-4zM4.3 14a8 8 0 0 1 0-4h3.4a16 16 0 0 0 0 4zm.8 2h3a15 15 0 0 0 1.3 3.9A8 8 0 0 1 5.1 16zm3-8h-3a8 8 0 0 1 4.3-3.9C8.8 5.3 8.4 6.6 8.1 8zM12 20c-.8-1.2-1.5-2.5-1.9-4h3.8c-.4 1.5-1.1 2.8-1.9 4zm2.3-6H9.7a14 14 0 0 1 0-4h4.6a14 14 0 0 1 0 4zm.3 5.9c.6-1.2 1-2.5 1.3-3.9h3a8 8 0 0 1-4.3 3.9zM16.3 14a16 16 0 0 0 0-4h3.4a8 8 0 0 1 0 4z',
   off: 'M2 5.3 3.3 4 20 20.7 18.7 22l-3-3H4V8h2.3zM20 8v10.2L9.8 8z',
+  reload: 'M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z',
+  broom: 'M19.36 2.72 20.78 4.14 15.06 9.85c1.07 1.54 1.22 3.39.32 4.59L9.06 8.12c1.2-.9 3.05-.75 4.59.32zM5.93 17.57c-2.01-2.01-3.24-4.41-3.58-6.65l4.88-2.09 7.44 7.44-2.09 4.88c-2.24-.34-4.64-1.57-6.65-3.58z',
   chk: 'M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z',
 };
 
@@ -162,6 +164,10 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
 .kv.k4>div{padding:6px 8px}
 .kv.k4 b{font-size:14px}
 .row .bar{width:70px;flex:none}
+.acts{display:flex;align-items:center;gap:8px;margin-top:auto;padding-top:10px;border-top:1px solid var(--line)}
+.acts .mu{flex:1;font-size:12.5px}
+.acts .btn{display:inline-flex;align-items:center;gap:6px;padding:7px 12px}
+.acts .ic{width:16px;height:16px}
 `;
 
 /** Kleine Verlaufskurve, Werte 0..max. */
@@ -379,14 +385,34 @@ class HaSysinfoCard extends HTMLElement {
   }
 
   _onClick(ev) {
-    const t = ev.target.closest('[data-more],[data-nav]');
+    const t = ev.target.closest('[data-more],[data-nav],[data-act]');
     if (!t) return;
-    if (t.dataset.more) {
+    if (t.dataset.act) {
+      this._browserAction(t.dataset.act, t);
+    } else if (t.dataset.more) {
       this.dispatchEvent(new CustomEvent('hass-more-info', { detail: { entityId: t.dataset.more }, bubbles: true, composed: true }));
     } else if (t.dataset.nav) {
       history.pushState(null, '', t.dataset.nav);
       window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false } }));
     }
+  }
+
+  /** Diesen Browser neu laden; mit "clear" vorher Service Worker und Cache-Speicher von Home Assistant löschen (Anmeldung bleibt). */
+  async _browserAction(act, btn) {
+    if (btn) btn.querySelector('span').textContent = act === 'clear' ? 'wird geleert …' : 'lädt neu …';
+    if (act === 'clear') {
+      try {
+        if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+      } catch (e) {
+        console.warn('ha-sysinfo-card: Service Worker nicht entfernt', e);
+      }
+      try {
+        if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+      } catch (e) {
+        console.warn('ha-sysinfo-card: Cache nicht geleert', e);
+      }
+    }
+    location.reload();
   }
 
   _render() {
@@ -672,6 +698,9 @@ class HaSysinfoCard extends HTMLElement {
         net: panel.net ? net2(val(panel.net.rx), val(panel.net.tx), u(panel.net.rx)) : null,
         extra: [panel.fan !== null ? tile('Lüfter', `${fmtNum(panel.fan)}<em>/min</em>`) : ''],
       });
+    }
+    if (c.browser_buttons !== false && (panel || c.browser_buttons)) {
+      html += `<div class="acts"><span class="mu">Dieser Browser</span><button class="btn" data-act="reload">${svg(I.reload)}<span>Neu laden</span></button><button class="btn" data-act="clear">${svg(I.broom)}<span>Cache leeren</span></button></div>`;
     }
     return html;
   }
