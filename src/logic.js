@@ -270,6 +270,8 @@ export function series(hist, start, end, n = 48) {
 export function summary(d) {
   const bad = [];
   const warn = [];
+  // Ab 80 °C drosselt der Raspberry Pi; steht vorn, weil die Kopfzeile abgeschnitten wird
+  if (d.panel && d.panel.temp >= 80) bad.push(`${d.panel.name} ${Math.round(d.panel.temp)} °C heiß`);
   if (d.internet && d.internet.online === false) bad.push('Internet weg');
   for (const b of d.batteries.filter((x) => x.level < d.batteryCritical)) bad.push(`${b.name} fast leer`);
   if (d.backup && d.backup.stale) bad.push(d.backup.last ? 'Backup zu alt' : 'kein Backup');

@@ -12,7 +12,7 @@ Die Karte hat dasselbe Aussehen wie die anderen Wall-Panel-Karten (`ha-cam-card`
 
 ## Was die Karte zeigt
 
-- **Kopfzeile als Ampel:** „Alles in Ordnung“ (grün) oder „3 Dinge brauchen dich“ mit den wichtigsten Punkten darunter. Rot bei leeren Batterien, Geräten, die sich nicht melden, fehlendem oder fehlgeschlagenem Backup, Internet-Ausfall; Gelb bei Updates, Reparaturen und schwachen Batterien. Rechts Updates, Reparaturen, letztes Backup, Anzahl Geräte und Laufzeit.
+- **Kopfzeile als Ampel:** „Alles in Ordnung“ (grün) oder „3 Dinge brauchen dich“ mit den wichtigsten Punkten darunter. Rot bei leeren Batterien, Geräten, die sich nicht melden, fehlendem oder fehlgeschlagenem Backup, Internet-Ausfall, Wall Panel ab 80 °C; Gelb bei Updates, Reparaturen und schwachen Batterien. Rechts Updates, Reparaturen, letztes Backup, Anzahl Geräte und Laufzeit.
 - **Updates:** alle `update.*`-Elemente mit „ist → wird“-Version (Home Assistant, Betriebssystem, Add-ons, HACS, Geräte-Firmware). Hat ein Gerät drei oder mehr Updates (z. B. Pakete auf dem NAS), werden sie zu einer Zeile gebündelt. Antippen öffnet das Update.
 - **Reparaturen:** die Liste aus *Einstellungen → Reparaturen* (nur für Administratoren lesbar).
 - **Integrationen:** welche Integrationen nicht laden oder es gerade erneut versuchen.
@@ -111,6 +111,20 @@ Die Datei bringt zusätzlich eine Dimmung für **alle** Ansichten mit, auch für
 | `wandpanel-benutzer` | – | Nur bei diesen Benutzernamen dimmen; ohne Angabe auf allen Bildschirmen ab 1000 px Breite |
 
 Das Panel wird dabei dunkler dargestellt, die Hintergrundbeleuchtung des Bildschirms bleibt an.
+
+## Pause, wenn niemand zu Hause ist
+
+Solange `binary_sensor.wandpanel_pause` an ist, wird das Panel ganz schwarz und die offene Ansicht wird ausgehängt: Live-TV, Kamerabilder und Animationen enden, der Rechner hinter dem Panel kühlt ab. Antippen oder ein Wecker (`wandpanel-wecker`) holt dieselbe Ansicht für 5 Minuten zurück, ein laufendes Live-TV muss man neu starten. Ohne diesen Sensor passiert nichts.
+
+- **Welche Geräte:** nur Linux-Rechner ab 1000 px Breite (z. B. ein Raspberry Pi), damit ein Laptop unterwegs hell bleibt. Mit `wandpanel-benutzer` im Theme zählen stattdessen nur diese Benutzer.
+- **Home Assistant:** [examples/wandpanel-schonen.yaml](examples/wandpanel-schonen.yaml) enthält den Sensor („alle seit 5 Minuten weg“) und eine Mitteilung aufs Handy, wenn der Raspberry Pi 3 Minuten über 80 °C liegt.
+- **Bildschirm wirklich ausschalten:** Das kann nur der Rechner selbst. Auf dem Raspberry Pi als normaler Benutzer (nicht mit `sudo`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/renespeaker/ha-sysinfo-card/main/pi/einrichten.sh -o einrichten.sh && bash einrichten.sh
+```
+
+Das Skript fragt nach der Adresse von Home Assistant und einem langlebigen Zugangstoken (Profil → Sicherheit), am besten von einem Benutzer ohne Administratorrechte. Es richtet den Dienst `wandpanel-pause` ein und schaltet den Bildschirm zur Probe 5 Sekunden aus. Wieder entfernen: `sudo systemctl disable --now wandpanel-pause && sudo rm /etc/wandpanel-pause.env /etc/systemd/system/wandpanel-pause.service /usr/local/bin/wandpanel-pause`
 
 ## Entwickeln
 
