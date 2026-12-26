@@ -1,0 +1,54 @@
+# Wall Panel schonen: Pause, wenn niemand zu Hause ist, und Mitteilung, bevor der Raspberry Pi überhitzt.
+#
+# Ablage: /config/packages/wandpanel_schonen.yaml
+# Dazu einmalig in configuration.yaml (steht dort schon "homeassistant:", nur die zweite Zeile darunter):
+#   homeassistant:
+#     packages: !include_dir_named packages
+# Danach Home Assistant neu starten.
+
+template:
+  - binary_sensor:
+      # Den Namen so lassen: die Karte und der Dienst auf dem Pi suchen binary_sensor.wandpanel_pause
+      - name: Wandpanel Pause
+        unique_id: wandpanel_pause
+        icon: mdi:monitor-off
+        delay_on: "00:05:00"      # so lange müssen alle weg sein
+        state: >-
+          {% set personen = ['person.alex', 'person.kim'] %}
+          {{ personen | map('states') | select('in', ['home', 'unknown', 'unavailable']) | list | count == 0 }}
+  - sensor:
+      # Findet die Prozessortemperatur aus der Glances-Integration selbst
+      - name: Wandpanel Temperatur
+        unique_id: wandpanel_temperatur
+        device_class: temperature
+        state_class: measurement
+        unit_of_measurement: °C
+        availability: "{{ integration_entities('glances') | select('search', 'cpu_thermal') | map('states') | select('is_number') | list | count > 0 }}"
+        state: "{{ integration_entities('glances') | select('search', 'cpu_thermal') | map('states') | select('is_number') | first }}"
+
+automation:
+  - id: wandpanel_zu_heiss
+    alias: Wandpanel wird zu heiß
+    description: Der Raspberry Pi drosselt ab 80 °C und stark ab 85 °C
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.wandpanel_temperatur
+        above: 80
+        for: "00:03:00"
+    conditions:
+      # höchstens alle 3 Stunden
+      - condition: template
+        value_template: "{{ this.attributes.last_triggered is none or now() - this.attributes.last_triggered > timedelta(hours=3) }}"
+    actions:
+      - repeat:
+          for_each:
+            - notify.mobile_app_mein_handy
+          sequence:
+            - action: "{{ repeat.item }}"
+              continue_on_error: true
+              data:
+                title: Wandpanel wird zu heiß
+                message: "{{ states('sensor.wandpanel_temperatur') | float(0) | round }} °C am Raspberry Pi. Live-TV beenden und Lüftung prüfen."
+                data:
+                  tag: wandpanel-hitze

@@ -54,6 +54,11 @@ test('Kopf: Ampel und Text', () => {
   const base = { updates: [], repairs: [], batteries: [], batteryLow: 20, batteryCritical: 10, backup: { last: 1, stale: false, failed: false }, offline: [], internet: { online: true } };
   assert.equal(summary(base).level, 'good');
   assert.equal(summary(base).title, 'Alles in Ordnung');
+  const hot = (temp) => summary({ ...base, panel: { name: 'Wall Panel', online: true, temp } });
+  assert.deepEqual(hot(83.6).items, ['Wall Panel 84 °C heiß']);
+  assert.equal(hot(83.6).level, 'bad');
+  assert.equal(hot(79).level, 'good');
+  assert.equal(hot(null).level, 'good');
   const w = summary({ ...base, updates: [{ title: 'Core' }, { title: 'OS' }] });
   assert.equal(w.level, 'warn');
   assert.deepEqual(w.items, ['2 Updates bereit']);

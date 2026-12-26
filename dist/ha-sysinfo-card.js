@@ -272,6 +272,8 @@ function series(hist, start, end, n = 48) {
 function summary(d) {
   const bad = [];
   const warn = [];
+  // Ab 80 °C drosselt der Raspberry Pi; steht vorn, weil die Kopfzeile abgeschnitten wird
+  if (d.panel && d.panel.temp >= 80) bad.push(`${d.panel.name} ${Math.round(d.panel.temp)} °C heiß`);
   if (d.internet && d.internet.online === false) bad.push('Internet weg');
   for (const b of d.batteries.filter((x) => x.level < d.batteryCritical)) bad.push(`${b.name} fast leer`);
   if (d.backup && d.backup.stale) bad.push(d.backup.last ? 'Backup zu alt' : 'kein Backup');
@@ -1296,10 +1298,18 @@ if (!customElements.get('ha-sysinfo-card')) {
 
 })();
 (() => {
-// Nacht-Stufe fürs Wall Panel: legt eine schwarze Ebene über das ganze Dashboard, solange das
-// aktive Home-Assistant-Theme den Wert "wandpanel-dimmen" hat. Unabhängig von der Karte.
+// Nacht-Stufe und Pause fürs Wall Panel, unabhängig von der Karte.
+// Nacht: schwarze Ebene über dem ganzen Dashboard, solange das aktive Theme "wandpanel-dimmen" hat.
+// Pause: solange binary_sensor.wandpanel_pause an ist (niemand zu Hause), wird es ganz schwarz und die
+// offene Ansicht wird ausgehängt. Damit enden Live-TV, Kamerabilder und Animationen, der Rechner kühlt ab.
 
 const NO_VALUE = ['unavailable', 'unknown', '', undefined, null];
+
+const PAUSE = 'binary_sensor.wandpanel_pause';
+const PAUSE_AWAKE = 300000; // so lange bleibt es nach dem letzten Tippen hell, falls doch jemand da ist
+
+const list = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
+const userOf = (hass) => String((hass.user && hass.user.name) || '').toLowerCase();
 
 /** Einstellungen aus dem aktiven Theme oder null, wenn dieses Gerät nicht gedimmt werden soll. */
 function dimConfig(hass, width) {
@@ -1308,12 +1318,25 @@ function dimConfig(hass, width) {
   if (!theme) return null;
   const level = Math.min(0.9, Number(theme['wandpanel-dimmen']));
   if (!(level > 0)) return null;
-  const list = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
   const users = list(theme['wandpanel-benutzer']).map((s) => s.toLowerCase());
-  const user = String((hass.user && hass.user.name) || '').toLowerCase();
-  if (users.length ? !users.includes(user) : width < 1000) return null;
+  if (users.length ? !users.includes(userOf(hass)) : width < 1000) return null;
   const sec = Number(theme['wandpanel-wach']);
   return { level, awake: (sec > 0 ? sec : 60) * 1000, wake: list(theme['wandpanel-wecker']) };
+}
+
+/**
+ * Pause oder null. Nur das Panel selbst, nicht der Laptop unterwegs: ohne "wandpanel-benutzer" zählt
+ * ein Linux-Rechner (Raspberry Pi) ab 1000 px Breite. Wecker und Benutzer dürfen in irgendeinem Theme stehen.
+ */
+function pauseConfig(hass, width, nav) {
+  const st = hass && hass.states && hass.states[PAUSE];
+  if (!st || st.state !== 'on') return null;
+  const themes = Object.values((hass.themes && hass.themes.themes) || {});
+  const any = (key) => [...new Set(themes.flatMap((t) => list(t[key])))];
+  const users = any('wandpanel-benutzer').map((s) => s.toLowerCase());
+  const linux = /linux/i.test((nav && nav.platform) || '') && !/android/i.test((nav && nav.userAgent) || '');
+  if (users.length ? !users.includes(userOf(hass)) : !linux || width < 1000) return null;
+  return { level: 1, awake: PAUSE_AWAKE, wake: any('wandpanel-wecker'), pause: true };
 }
 
 /** Hat einer der Wecker (z. B. die Klingel) gerade ausgelöst? */
@@ -1335,9 +1358,32 @@ function startDim(win) {
   let before = {};
   let awakeUntil = 0;
   let release = 0;
+  let parked = null; // ausgehängte Ansicht { host, panel }
+
+  // Dasselbe macht Home Assistant selbst, wenn der Browser-Tab lange im Hintergrund liegt (partial-panel-resolver).
+  const park = () => {
+    if (parked) return;
+    const ha = doc.querySelector('home-assistant');
+    const main = ha && ha.shadowRoot && ha.shadowRoot.querySelector('home-assistant-main');
+    const host = main && main.shadowRoot && main.shadowRoot.querySelector('partial-panel-resolver');
+    const panel = host && host.lastElementChild;
+    const info = panel && ha.hass && (ha.hass.panels || {})[ha.hass.panelUrl];
+    // Eingebettete Seiten (iframe, Add-ons) verlören dabei ihren Stand
+    if (!info || info.component_name !== 'lovelace') return;
+    parked = { host, panel };
+    panel.remove();
+  };
+  const unpark = () => {
+    if (!parked) return;
+    const { host, panel } = parked;
+    parked = null;
+    if (!host.lastElementChild) host.appendChild(panel); // sonst wurde inzwischen eine andere Seite geöffnet
+  };
 
   const paint = () => {
     const on = Boolean(cfg) && Date.now() >= awakeUntil;
+    if (on && cfg.pause) park();
+    else unpark();
     if (!on && !el) return;
     if (!el) {
       el = doc.createElement('div');
@@ -1354,7 +1400,7 @@ function startDim(win) {
   const tick = () => {
     const ha = doc.querySelector('home-assistant');
     const hass = ha && ha.hass;
-    cfg = dimConfig(hass, win.innerWidth);
+    cfg = pauseConfig(hass, win.innerWidth, win.navigator) || dimConfig(hass, win.innerWidth);
     if (cfg) {
       if (dimWoken(cfg.wake, before, hass.states)) awakeUntil = Date.now() + cfg.awake;
       before = Object.fromEntries(cfg.wake.map((id) => [id, hass.states[id] && hass.states[id].state]));
