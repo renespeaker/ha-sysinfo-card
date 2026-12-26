@@ -33,7 +33,7 @@ import {
   fmtRate,
 } from './logic.js';
 
-const VERSION = '0.4.1';
+const VERSION = '0.4.2';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const HOUR = 3600000;
@@ -67,7 +67,7 @@ const STYLE = `
   --acc-t:#F2B544;--good:#5FD4B1;--warn:#F2B544;--bad:#FF6B6B}
 *{box-sizing:border-box}
 .stage{position:absolute;left:0;top:0;width:${DESIGN_W}px;height:${DESIGN_H}px;transform-origin:0 0;padding:16px;display:grid;gap:12px;
-  grid-template-columns:400px 400px 432px;grid-template-rows:112px 600px minmax(0,1fr);
+  grid-template-columns:400px 400px 424px;grid-template-rows:112px 600px minmax(0,1fr);
   background:var(--bg);color:var(--text);font-size:13px;line-height:1.3}
 .card{background:var(--card);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;overflow:hidden;position:relative}
 h2{margin:0;font-size:11.5px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -155,7 +155,7 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
 .ev .t{width:92px;flex:none;color:var(--muted);white-space:nowrap}
 
 /* untere Reihe: drei oder (mit NAS) vier Karten */
-.bottom{grid-column:1 / -1;display:grid;gap:12px;grid-template-columns:400px 400px 432px;min-height:0}
+.bottom{grid-column:1 / -1;display:grid;gap:12px;grid-template-columns:400px 400px 424px;min-height:0}
 .bottom.four{grid-template-columns:repeat(4,minmax(0,1fr))}
 .bottom.four .bat{grid-template-columns:1fr 60px 44px}
 .bottom.four .ev .t{width:84px}
