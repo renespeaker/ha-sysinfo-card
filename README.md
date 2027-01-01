@@ -126,6 +126,12 @@ curl -fsSL https://raw.githubusercontent.com/renespeaker/ha-sysinfo-card/main/pi
 
 Das Skript fragt nach der Adresse von Home Assistant und einem langlebigen Zugangstoken (Profil → Sicherheit), am besten von einem Benutzer ohne Administratorrechte. Es richtet den Dienst `wandpanel-pause` ein und schaltet den Bildschirm zur Probe 5 Sekunden aus. Wieder entfernen: `sudo systemctl disable --now wandpanel-pause && sudo rm /etc/wandpanel-pause.env /etc/systemd/system/wandpanel-pause.service /usr/local/bin/wandpanel-pause`
 
+## Lupe und Sprechblase in der Kopfleiste ausblenden
+
+Auf dem Wall Panel und auf Handys blendet die Datei in allen Dashboards die Suche (Lupe) und Assist (Sprechblase) aus, auf dem Handy auch im Menü mit den drei Punkten. Reiter, Seitenleiste und „Dashboard bearbeiten“ bleiben. Einzustellen ist nichts.
+
+- **Welche Geräte:** Linux-Rechner ab 1000 px Breite (z. B. ein Raspberry Pi), iPhones und Android-Handys. Laptop (Windows, Mac) und Tablet behalten beide Knöpfe.
+
 ## Entwickeln
 
 ```bash
